@@ -1,3 +1,17 @@
+# SchoolAPI
+
+当前版本：**SchoolAPI Bridge 0.1.7**。
+
+[使用文档与源码](bridge/README.md) · [下载源码包](releases/schoolapi-bridge-0.1.7.zip) · [校验和](releases/schoolapi-bridge-0.1.7.zip.sha256) · [GitHub Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest)
+
+将上海科技大学 GenAI 网页额度接入 DSH 等客户端，提供 OpenAI 与 Anthropic 两种 API、本地工具调用、学校模型切换和独立翻译通道。默认本地上下文预算约 0.5M；学校端实际硬上限尚未验证。
+
+下载并解压源码包，安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，双击 `start-schoolapi.bat`，首次填写 `账号@密码`，以后复用本机登录凭据。开发使用仓库中的 `bridge/` 目录。
+
+---
+
+以下保留原有 GenAI Stack 代理管理器的说明。
+
 # GenAI Stack — Claude Code 多模式代理
 
 让 Claude Code 通过上海科技大学 GenAI 平台使用 GPT-5.5、DeepSeek、GLM 等模型，同时保留一键切回 Claude 官方的能力。

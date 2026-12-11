@@ -1,0 +1,159 @@
+# SchoolAPI Bridge
+
+把上海科技大学 GenAI 网页会话接到本机 API，在 DSH 等客户端中使用学校网页额度，并由客户端执行命令行等操作。
+
+提供 OpenAI Chat Completions 与 Anthropic Messages 两种接口。学校侧接收文字操作说明和必要结果，本地桥接把模型的动作请求转换为标准工具调用。模型选择由每次请求中的 `model` 决定，列表从学校动态获取。
+
+## 三步使用
+
+1. 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。Windows 首次需要验证码登录时使用电脑上已有的 Microsoft Edge。
+2. 解压或克隆本仓库，双击 `start-schoolapi.bat`。首次在输入框填写 **`账号@密码`**，以后自动复用本机凭据。学校要求验证码时，在自动打开的学校登录页完成验证并点击登录。
+3. 保持服务窗口运行，在 DSH 中添加自定义提供商，按下表填写。已配置好提供商的 DSH 可直接在模型菜单切换带“学校”前缀的模型。
+
+| 配置项 | DSH 填写内容 |
+|---|---|
+| API 协议 | `Anthropic Messages` |
+| 基础 URL | `http://127.0.0.1:5000` |
+| API Key | `local-proxy` |
+| 模型 ID | 点击获取可用模型，按学校实际返回值选择 |
+
+OpenAI 兼容客户端使用 `http://127.0.0.1:5000/v1`，密钥和模型 ID 相同。例如学校当前的 DeepSeek ID 为 `deepseek-pro`，Qwen 为 `qwen-instruct`，Kimi 为 `Kimi-k3`。实际 ID 以 `/v1/models` 返回为准。
+
+### 翻译专用 API
+
+翻译客户端可使用基础 URL `http://127.0.0.1:5000/translation/v1`、密钥 `local-proxy`、模型 `deepseek-pro`。该 OpenAI 兼容通道固定使用学校 DeepSeek 并关闭思考，不接受工具调用；即使客户端请求开启思考，也保持关闭。模型列表位于该基础 URL 下的 `/models`。
+
+翻译通道有独立的学校会话，与普通 Agent 接口共用单请求队列。翻译会话 ID 保存在 `~/.claude/genai-dialogs.json`，重启 API 后仍复用；该本机文件不随源码包分发。可用 `GENAI_DIALOG_FILE` 指定其他本机存储位置。带本地密钥调用 `GET /translation/session` 可核对当前会话及模式；`POST /translation/reset` 只新建并保存翻译会话，`POST /reset` 只新建普通会话。翻译客户端每次仅提交当次选段，不附加研究对话历史。
+
+已完成的回复会立即返回，单请求限速间隔只约束下一次请求。翻译仍可能等待同一队列内的研究请求；日志中的 `queue_wait_ms` 可区分排队与模型生成耗时。
+
+从 0.1.6 起，所有请求按先到先处理的顺序排队，取消的等待请求会移出队列，仍保持单个学校请求。`GET /health` 和带本地密钥的 `GET /context` 返回 `request_queue.busy` 与 `request_queue.queued`。更新或重启前等待两者分别为 `false` 和 `0`，避免打断正在生成或排队的任务。
+
+首次启动会自动创建虚拟环境并安装锁定的依赖，不需要自己逐个安装 Python 库。此包是源码包，需要安装依赖时能访问包仓库。
+
+## 常用入口
+
+| 文件 | 用途 |
+|---|---|
+| `start-schoolapi.bat` | 启动 API，首次输入登录信息 |
+| `update-login.bat` | 更换本机保存的账号或密码 |
+| `check-api.bat` | 检查 API 和学校模型列表，不提交模型生成请求 |
+| `sync-models.bat` | 把学校全部对话模型同步到现有 DSH 桌面配置 |
+| `verify-dsh.py` | 用 DSH SDK 执行一次真实命令并核对回传结果 |
+
+双击 `sync-models.bat` 时，默认读取 `DSH_HOME` 或 `~/.dsh`。找不到现有配置时会弹出目录选择框，选择包含 `profiles` 和 `.credentials.yaml` 的 **DSH 数据目录**。成功后将路径保存到本机 `settings.local.json`，下次不用重新选择。同步不需要 Node.js 或 DSH 源码目录。
+
+同步只更新 `school-web` 提供商和它的本地密钥引用，保留其他配置。原配置备份位于 DSH 数据目录下的 `schoolapi-backups`。该目录属于本机数据，不需要上传 GitHub。也可复制 `settings.example.json` 为 `settings.local.json` 后自行填写目录。
+
+学校路由的流式空闲等待设为 15 分钟，供串行排队和缓冲工具回复使用。SSE ping 只维持连接，不能代替 DSH 对实际模型输出的等待计时；超长队列仍可能超时，不建议同时启动大量批次。学校连接本身的无输出或网络超时会另行报错。
+
+## 验证是否真正可用
+
+先启动 API，再在包目录打开 PowerShell。
+
+```powershell
+# 检查服务与登录，不消耗模型生成额度
+uv run --locked check_api.py
+
+# 提交一次真实国产模型回复检查，会使用学校额度
+uv run --locked check_api.py --chat deepseek-pro
+
+# 实际调用 DSH SDK，运行一次 PowerShell 六位随机数命令
+uv run verify-dsh.py --model deepseek-pro
+```
+
+最后一项会核对一次命令、一次结果、相同的调用 ID，以及最终回答中的数字与真实输出一致。它需要 Windows、PowerShell 7（`pwsh`）及 SDK 首次下载所需的网络。也可以直接在 DSH 普通 Agent 模式发送“请在本机使用 PowerShell 生成一个六位随机数，然后告诉我实际输出”。权限由 DSH 自身设置管理。
+
+## 命令行使用
+
+```powershell
+# 查看选项
+uv run --locked schoolapi.py --help
+
+# 隐藏输入账号@密码并保存，然后启动
+uv run --locked schoolapi.py --setup-token --api-key local-proxy
+
+# 复用已保存凭据，查询学校实际模型列表
+uv run --locked schoolapi.py --check-login
+
+# 端口和请求间隔可调，保持单并发
+uv run --locked schoolapi.py --login-window --port 5001 --interval 2 --api-key local-proxy
+
+# 在写入 DSH 前先验证配置
+uv run --locked sync_dsh.py --dsh-home "D:\path\to\dsh-home" --dry-run
+```
+
+调整端口后，在 DSH 中填写相应地址；同步与检查脚本可用 `--base-url http://127.0.0.1:5001`。本地密钥可用 `--api-key` 修改，客户端和同步脚本应填写相同密钥。密钥示例 `local-proxy` 仅用于本机连接。
+
+## 登录与运行说明
+
+- 默认凭据文件是用户目录下的 `~/.claude/genai-token.txt`，保存输入的账号@密码或令牌；会话缓存为 `~/.claude/genai-session.json`。换包、换目录后继续复用同一用户目录里的凭据。
+- 验证码通过学校正常网页登录流程完成。有效令牌优先复用，令牌失效时尝试续期，需要重新验证时按页面提示操作。
+- 用户凭据、浏览器登录数据和 DSH 的其他密钥均不随源码包分发。不要把本机凭据文件放进仓库。
+- 默认监听 `127.0.0.1:5000`，一次处理一个上游请求，两次之间间隔一秒。关闭服务窗口会停止 API。
+- 浏览器标签页可以关闭。访问学校服务所需的校园网络条件与原网页相同。
+- 一个进程复用一个学校对话组。重新启动服务或带本地密钥调用 `POST /reset` 可新建对话组，客户端提交的历史消息仍按学校规则计量。
+- 支持学校深度思考开关的模型默认发送 `thinking: true`。`/v1/models` 的 `supports_thinking` 与 `thinking_default` 返回当前能力和默认值；不支持开关的模型沿用学校行为。同步 DSH 模型后，支持的模型可选择 High / Off，当前默认学校模型会保存为 High。这里 High 对应学校的开启开关，不承诺独立的推理预算档位。
+- 可用 `--no-thinking` 改为默认关闭。单次 OpenAI 请求可发送 `"thinking": false` 或 `"reasoning_effort": "none"`，Anthropic 请求可发送 `"thinking": {"type": "disabled"}`。学校返回的独立思考字段会按协议转发，工具动作仍只从正式回复中解析。
+
+## 已知范围
+
+### 上下文占用与自动压缩
+
+DSH 同步后的学校模型采用 **524,288 token（512K，约 0.5M）本地工作预算**，它是可调整的预算，不是已验证的学校硬上限。学校目录原始的 `maxToken` 字段不会直接当作已验证上下文容量。启动时可用 `--context-window` 调整预算，随后重新同步 DSH 模型。
+
+同步会为学校模型补充自动压缩策略：约 70% 时触发（默认预算下为 367,001 token），额外预留 16,384 token，近期内容保留比例为 20%，摘要输出上限为 8,192 token。已有的自定义策略和其他提供商保持原有设置。DSH 会把较早的历史替换为摘要，再继续任务；也可在空闲时用 `/compact` 手动压缩。摘要可能遗漏细节，重要事项应另存文件。
+
+桥接会回传包含系统说明、历史、工具定义和结果的输入用量，避免输入恒为 0。能取得上游有效用量时采用它，未取得时按中英文内容估算；`schoolapi_usage` 标明来源。估算适用于占用与压缩决策，不是学校计费记录。`/v1/messages/count_tokens` 使用相同估算方法。带本地密钥访问 `GET /context`，或双击 `check-api.bat`，可查看预算、建议阈值及各模型最近一次请求的用量。旧请求日志中的 0 不会追溯修改，新请求会更新占用。
+
+翻译通道每次只发送当次选段，不累计研究对话历史，通常不需要会话压缩。自动压缩和截断不同；对话中的单个超大工具结果、系统提示或单条消息仍可能超出限制，不能保证任何输入都可压缩成功。
+
+### 其他范围
+
+- `/v1/models` 返回学校完整目录；出现在目录里不代表该模型当前一定可用。
+- 当前不实现图片生成接口，图片生成模型不会同步为 DSH 命令行 Agent。
+- 对完整空回复最多尝试三次。持续无输出、上游中断或截断会报错；模型发出完整动作请求后才交给客户端执行。
+- 工具可用时，会完整接收本轮回复再解析操作，避免说明文字与 JSON 被流式切片拆开时漏掉调用；执行约定同时附在当前输入或实际结果末尾。不会因模型只说计划而自动插入“请继续”或补问。
+- 学校请求遵循网页协议：`messages` 仅放历史，`chatInfo` 放本轮完整输入或操作结果，不重复提交本轮，也不截成 200 字。最终 assistant 预填充不受学校接口支持，会明确拒绝。
+- 兼容 Kimi 返回的原生 `<|open|>tools` 动作帧，仅转换完整且属于本轮已声明操作的请求；有残缺、混入示例或未知操作时整批报错，不执行半批。同一回复中完全相同的同名 `subagent` 创建请求合并为一次，冲突创建报错；普通读取、命令不做去重。
+- 已在国产 DeepSeek、Qwen、Kimi 上跑通普通回复和 DSH SDK 命令往返，并在完整 DSH 桌面验证 DeepSeek 与 Qwen 切换后执行命令。GLM 在该轮实测中超时，未标为可用。学校后端或模型调整后应重新验证。
+- 网页后端、登录页面或 DSH 配置格式变化时可能需要更新此桥接。
+
+### 读取本地 Obsidian 知识库
+
+首次使用建议给出真实库路径。例如在 DSH 中发送：
+
+> 读取本机 Obsidian 知识库 D:\path\to\vault，先读取入口笔记，再根据实际内容概括结构。只读，不要修改文件。
+
+部分电脑的 Markdown 知识库没有 `obsidian.json` 或 `.obsidian` 配置，自动寻找 Obsidian 设置可能找不到它；给出库路径后即可直接读取已有笔记。0.1.1 已用学校 Kimi 在完整 DSH 桌面实际读取本地入口笔记，核对了工具返回内容与最终回答中的引用。该验收针对明确的库路径，未声称所有未指定路径的知识库都能自动定位。
+
+详见 [VALIDATION.md](VALIDATION.md)。
+
+0.1.2 进一步用学校 Kimi 在真实 DSH 中完成代表性笔记阅读、总结写入、原文审校与回读，默认启用支持模型的深度思考。总结写入新文件；首次使用时请在任务里明确允许写入的目录和范围。
+
+## 开发与测试
+
+```powershell
+uv sync --locked
+uv run --locked python -m pytest -q
+
+# 包括使用本地模拟上游的真实 DSH SDK 集成测试
+uv run --locked --group integration python -m pytest -q
+```
+
+自动测试不使用学校账号或真实学校模型。GitHub Actions 工作流已包含 Windows 测试，上传仓库后运行。
+
+目录结构：
+
+```text
+schoolapi.py             API 入口
+server/                  登录、协议转换、流式回复和核心测试
+sync_dsh.py              可配置 DSH 目录的模型同步
+check_api.py             API 与模型检查
+verify-dsh.py            真实 DSH 命令往返检查
+tests/                  配置同步回归测试
+pyproject.toml / uv.lock 依赖声明与版本锁定
+.github/workflows/       GitHub 测试配置
+```
+
+本仓库采用 MIT License。上游与修改说明见 [NOTICE.md](NOTICE.md)。
