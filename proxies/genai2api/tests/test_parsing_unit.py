@@ -85,8 +85,8 @@ Bash<arg_key>command": "ls -la && git diff --stat</arg_value><arg_key>descriptio
 def test_extract_tool_calls_parses_unterminated_tool_call_segments():
     content = (
         '我先来查看一下项目结构和当前状态。'
-        '<tool_call>Bash<arg_key>command\\": \\"ls /home/xiangyk/Project/URDF-Studio/\\"}})\n'
-        '<tool_call>Bash<arg_key>command\\": \\"git -C /home/xiangyk/Project/URDF-Studio diff --stat\\"}})\n'
+        '<tool_call>Bash<arg_key>command\\": \\"ls /home/example/projects/demo-app/\\"}})\n'
+        '<tool_call>Bash<arg_key>command\\": \\"git -C /home/example/projects/demo-app diff --stat\\"}})\n'
     )
 
     tool_calls, remaining = extract_tool_calls(content)
@@ -98,7 +98,7 @@ def test_extract_tool_calls_parses_unterminated_tool_call_segments():
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls /home/xiangyk/Project/URDF-Studio/"}',
+                "arguments": '{"command": "ls /home/example/projects/demo-app/"}',
             },
         },
         {
@@ -106,7 +106,7 @@ def test_extract_tool_calls_parses_unterminated_tool_call_segments():
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "git -C /home/xiangyk/Project/URDF-Studio diff --stat"}',
+                "arguments": '{"command": "git -C /home/example/projects/demo-app diff --stat"}',
             },
         },
     ]
@@ -115,7 +115,7 @@ def test_extract_tool_calls_parses_unterminated_tool_call_segments():
 def test_extract_tool_calls_parses_equals_style_arguments():
     content = """
 <tool_call>
-Bash<arg_key>command="ls /home/xiangyk/Project/URDF-Studio/src/"</arg_value>description="List src directory</arg_value>
+Bash<arg_key>command="ls /home/example/projects/demo-app/src/"</arg_value>description="List src directory</arg_value>
 </tool_call>
 """
 
@@ -128,7 +128,7 @@ Bash<arg_key>command="ls /home/xiangyk/Project/URDF-Studio/src/"</arg_value>desc
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls /home/xiangyk/Project/URDF-Studio/src/", "description": "List src directory"}',
+                "arguments": '{"command": "ls /home/example/projects/demo-app/src/", "description": "List src directory"}',
             },
         }
     ]
@@ -137,7 +137,7 @@ Bash<arg_key>command="ls /home/xiangyk/Project/URDF-Studio/src/"</arg_value>desc
 def test_extract_tool_calls_parses_colon_style_unquoted_arguments():
     content = """
 <tool_call>
-Bash<arg_key>command": ls /home/xiangyk/Project/URDF-Studio/</arg_value>description: List project root</arg_value>
+Bash<arg_key>command": ls /home/example/projects/demo-app/</arg_value>description: List project root</arg_value>
 </tool_call>
 """
 
@@ -150,7 +150,7 @@ Bash<arg_key>command": ls /home/xiangyk/Project/URDF-Studio/</arg_value>descript
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls /home/xiangyk/Project/URDF-Studio/", "description": "List project root"}',
+                "arguments": '{"command": "ls /home/example/projects/demo-app/", "description": "List project root"}',
             },
         }
     ]
@@ -159,7 +159,7 @@ Bash<arg_key>command": ls /home/xiangyk/Project/URDF-Studio/</arg_value>descript
 def test_extract_tool_calls_sanitizes_tool_name_prefix_noise():
     content = """
 <tool_call>
-Bash>("command": "ls -la /home/xiangyk/Project/URDF-Studio/", "description": "List project root files")</arg_value>
+Bash>("command": "ls -la /home/example/projects/demo-app/", "description": "List project root files")</arg_value>
 </tool_call>
 """
 
@@ -172,7 +172,7 @@ Bash>("command": "ls -la /home/xiangyk/Project/URDF-Studio/", "description": "Li
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls -la /home/xiangyk/Project/URDF-Studio/", "description": "List project root files"}',
+                "arguments": '{"command": "ls -la /home/example/projects/demo-app/", "description": "List project root files"}',
             },
         }
     ]
@@ -181,7 +181,7 @@ Bash>("command": "ls -la /home/xiangyk/Project/URDF-Studio/", "description": "Li
 def test_extract_tool_calls_strips_json_fragment_suffix_from_value():
     content = """
 <tool_call>
-Bash<arg_key>command\\": \\"ls /home/xiangyk/Project/URDF-Studio/\\"}
+Bash<arg_key>command\\": \\"ls /home/example/projects/demo-app/\\"}
 </tool_call>
 """
 
@@ -194,7 +194,7 @@ Bash<arg_key>command\\": \\"ls /home/xiangyk/Project/URDF-Studio/\\"}
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls /home/xiangyk/Project/URDF-Studio/"}',
+                "arguments": '{"command": "ls /home/example/projects/demo-app/"}',
             },
         }
     ]
@@ -203,7 +203,7 @@ Bash<arg_key>command\\": \\"ls /home/xiangyk/Project/URDF-Studio/\\"}
 def test_extract_tool_calls_parses_space_separated_arg_value():
     content = """
 <tool_call>
-Bash<arg_key>command</arg_key> "ls /home/xiangyk/Project/URDF-Studio/"</arg_value><arg_key>description</arg_key> "List project root directory"</arg_value>
+Bash<arg_key>command</arg_key> "ls /home/example/projects/demo-app/"</arg_value><arg_key>description</arg_key> "List project root directory"</arg_value>
 </tool_call>
 """
 
@@ -216,7 +216,7 @@ Bash<arg_key>command</arg_key> "ls /home/xiangyk/Project/URDF-Studio/"</arg_valu
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls /home/xiangyk/Project/URDF-Studio/", "description": "List project root directory"}',
+                "arguments": '{"command": "ls /home/example/projects/demo-app/", "description": "List project root directory"}',
             },
         }
     ]
@@ -225,7 +225,7 @@ Bash<arg_key>command</arg_key> "ls /home/xiangyk/Project/URDF-Studio/"</arg_valu
 def test_extract_tool_calls_splits_inline_json_style_arguments():
     content = """
 <tool_call>
-Bash<arg_key>command\\": \\"ls /home/xiangyk/Project/URDF-Studio/src/\\", \\"description\\": \\"List src directory\\"}
+Bash<arg_key>command\\": \\"ls /home/example/projects/demo-app/src/\\", \\"description\\": \\"List src directory\\"}
 </tool_call>
 """
 
@@ -238,7 +238,7 @@ Bash<arg_key>command\\": \\"ls /home/xiangyk/Project/URDF-Studio/src/\\", \\"des
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "ls /home/xiangyk/Project/URDF-Studio/src/", "description": "List src directory"}',
+                "arguments": '{"command": "ls /home/example/projects/demo-app/src/", "description": "List src directory"}',
             },
         }
     ]
@@ -249,7 +249,7 @@ def test_extract_tool_calls_parses_name_attribute_with_json_arguments():
 我来快速了解一下这个项目的当前状态和结构。
 
 <tool_call name="Bash">
-{"command": "cd /home/xiangyk/Project/URDF-Studio && git status --short", "description": "Show working tree status"}
+{"command": "cd /home/example/projects/demo-app && git status --short", "description": "Show working tree status"}
 </tool_call>
 """
 
@@ -262,7 +262,7 @@ def test_extract_tool_calls_parses_name_attribute_with_json_arguments():
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "cd /home/xiangyk/Project/URDF-Studio && git status --short", "description": "Show working tree status"}',
+                "arguments": '{"command": "cd /home/example/projects/demo-app && git status --short", "description": "Show working tree status"}',
             },
         }
     ]
@@ -271,8 +271,8 @@ def test_extract_tool_calls_parses_name_attribute_with_json_arguments():
 def test_extract_tool_calls_parses_unterminated_name_attribute_segments():
     content = (
         "我来快速了解一下这个项目的当前状态和结构。"
-        '<tool_call name="Bash">{"command": "cd /home/xiangyk/Project/URDF-Studio && git status --short", "description": "Show working tree status"}\n'
-        '<tool_call name="Bash">{"command": "cd /home/xiangyk/Project/URDF-Studio && ls -la src/", "description": "List top-level src directory"}\n'
+        '<tool_call name="Bash">{"command": "cd /home/example/projects/demo-app && git status --short", "description": "Show working tree status"}\n'
+        '<tool_call name="Bash">{"command": "cd /home/example/projects/demo-app && ls -la src/", "description": "List top-level src directory"}\n'
     )
 
     tool_calls, remaining = extract_tool_calls(content)
@@ -284,7 +284,7 @@ def test_extract_tool_calls_parses_unterminated_name_attribute_segments():
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "cd /home/xiangyk/Project/URDF-Studio && git status --short", "description": "Show working tree status"}',
+                "arguments": '{"command": "cd /home/example/projects/demo-app && git status --short", "description": "Show working tree status"}',
             },
         },
         {
@@ -292,7 +292,7 @@ def test_extract_tool_calls_parses_unterminated_name_attribute_segments():
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "cd /home/xiangyk/Project/URDF-Studio && ls -la src/", "description": "List top-level src directory"}',
+                "arguments": '{"command": "cd /home/example/projects/demo-app && ls -la src/", "description": "List top-level src directory"}',
             },
         },
     ]
@@ -395,7 +395,7 @@ def test_extract_tool_calls_parses_argument_tag_for_bash_name_attribute():
 def test_extract_tool_calls_filters_out_disallowed_tool_names():
     content = """
 <tool_call>
-{"name": "Read", "arguments": {"filePath": "/home/xiangyk/Project/URDF-Studio/package.json"}}
+{"name": "Read", "arguments": {"filePath": "/home/example/projects/demo-app/package.json"}}
 </tool_call>
 <tool_call>
 {"name": "Bash", "arguments": {"command": "git status --short", "description": "Show working tree status"}}
@@ -516,7 +516,7 @@ Let me find the CHANGELOG and .omx files first.
 
 Glob({"pattern": "CHANGELOG*"})
 Glob({"pattern": "**/*.omx"})
-Glob({"pattern": "**/changelog*", "path": "/home/xiangyk/Project/URDF-Studio"})
+Glob({"pattern": "**/changelog*", "path": "/home/example/projects/demo-app"})
 </tool_condition>
 """
 
@@ -548,7 +548,7 @@ Glob({"pattern": "**/changelog*", "path": "/home/xiangyk/Project/URDF-Studio"})
             "type": "function",
             "function": {
                 "name": "Glob",
-                "arguments": '{"pattern": "**/changelog*", "path": "/home/xiangyk/Project/URDF-Studio"}',
+                "arguments": '{"pattern": "**/changelog*", "path": "/home/example/projects/demo-app"}',
             },
         },
     ]
@@ -557,7 +557,7 @@ Glob({"pattern": "**/changelog*", "path": "/home/xiangyk/Project/URDF-Studio"})
 def test_extract_tool_calls_parses_missing_arg_key_open_tag_lines():
     content = """<tool_call>Glob
 pattern</arg_key>tests/test_*unit.py
-path/home/xiangyk/Project/GenAI2OpenAI
+path/home/example/projects/demo-bridge
 """
 
     tool_calls, remaining = extract_tool_calls(content, allowed_tool_names={"Glob"})
@@ -569,7 +569,7 @@ path/home/xiangyk/Project/GenAI2OpenAI
             "type": "function",
             "function": {
                 "name": "Glob",
-                "arguments": '{"pattern": "tests/test_*unit.py", "path": "/home/xiangyk/Project/GenAI2OpenAI"}',
+                "arguments": '{"pattern": "tests/test_*unit.py", "path": "/home/example/projects/demo-bridge"}',
             },
         }
     ]
@@ -578,7 +578,7 @@ path/home/xiangyk/Project/GenAI2OpenAI
 def test_extract_tool_calls_parses_compact_tool_argument_stream():
     content = (
         "<tool_call>Grepoutput_modecontent"
-        "path/home/xiangyk/Project/GenAI2OpenAI/README.md"
+        "path/home/example/projects/demo-bridge/README.md"
         "patternClaude Code</arg_value>"
     )
 
@@ -593,7 +593,7 @@ def test_extract_tool_calls_parses_compact_tool_argument_stream():
                 "name": "Grep",
                 "arguments": (
                     '{"output_mode": "content", '
-                    '"path": "/home/xiangyk/Project/GenAI2OpenAI/README.md", '
+                    '"path": "/home/example/projects/demo-bridge/README.md", '
                     '"pattern": "Claude Code"}'
                 ),
             },
@@ -604,8 +604,8 @@ def test_extract_tool_calls_parses_compact_tool_argument_stream():
 def test_extract_tool_calls_parses_bare_json_tool_objects_without_tags():
     content = """
 先看看 .gitignore 有没有忽略它，以及它是否被 git 跟踪。
-{"name": "Bash", "arguments": {"command": "cd /home/xiangyk/Project/URDF-Studio && git ls-files .omx", "description": "Check if .omx is tracked by git"}}
-{"name": "Grep", "arguments": {"pattern": "\\.omx", "path": "/home/xiangyk/Project/URDF-Studio/.gitignore", "output_mode": "content"}}
+{"name": "Bash", "arguments": {"command": "cd /home/example/projects/demo-app && git ls-files .omx", "description": "Check if .omx is tracked by git"}}
+{"name": "Grep", "arguments": {"pattern": "\\.omx", "path": "/home/example/projects/demo-app/.gitignore", "output_mode": "content"}}
 """
 
     tool_calls, remaining = extract_tool_calls(
@@ -620,7 +620,7 @@ def test_extract_tool_calls_parses_bare_json_tool_objects_without_tags():
             "type": "function",
             "function": {
                 "name": "Bash",
-                "arguments": '{"command": "cd /home/xiangyk/Project/URDF-Studio && git ls-files .omx", "description": "Check if .omx is tracked by git"}',
+                "arguments": '{"command": "cd /home/example/projects/demo-app && git ls-files .omx", "description": "Check if .omx is tracked by git"}',
             },
         },
         {
@@ -628,7 +628,7 @@ def test_extract_tool_calls_parses_bare_json_tool_objects_without_tags():
             "type": "function",
             "function": {
                 "name": "Grep",
-                "arguments": '{"pattern": "\\\\.omx", "path": "/home/xiangyk/Project/URDF-Studio/.gitignore", "output_mode": "content"}',
+                "arguments": '{"pattern": "\\\\.omx", "path": "/home/example/projects/demo-app/.gitignore", "output_mode": "content"}',
             },
         },
     ]
@@ -636,7 +636,7 @@ def test_extract_tool_calls_parses_bare_json_tool_objects_without_tags():
 
 def test_extract_tool_calls_parses_malformed_bash_command_with_heredoc_quotes():
     content = """<tool_call>
-{"name": "Bash", "arguments": {"command": "cd /home/xiangyk/Project/GenAI2OpenAI && git commit -m "$(cat <<'EOF'
+{"name": "Bash", "arguments": {"command": "cd /home/example/projects/demo-bridge && git commit -m "$(cat <<'EOF'
 feat: add Anthropic Messages API support and improve tool calling
 
 - Add /v1/messages endpoint for Claude Code compatibility
@@ -651,7 +651,7 @@ EOF
     assert tool_calls[0]["function"]["name"] == "Bash"
     assert json.loads(tool_calls[0]["function"]["arguments"]) == {
         "command": (
-            "cd /home/xiangyk/Project/GenAI2OpenAI && git commit -m \"$(cat <<'EOF'\n"
+            "cd /home/example/projects/demo-bridge && git commit -m \"$(cat <<'EOF'\n"
             "feat: add Anthropic Messages API support and improve tool calling\n\n"
             "- Add /v1/messages endpoint for Claude Code compatibility\n"
             "- Add provider/anthropic.py for Anthropic Messages format conversion\n"

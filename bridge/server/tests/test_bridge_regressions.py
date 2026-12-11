@@ -75,6 +75,34 @@ def test_socket_read_timeout_is_not_retried_as_a_transient_disconnect():
     assert response.closed
 
 
+@pytest.mark.parametrize("failures, expected_attempts, completed", [
+    ([requests.exceptions.ConnectTimeout], 2, True),
+    ([requests.exceptions.ConnectTimeout, requests.exceptions.ConnectTimeout], 2, False),
+    ([requests.exceptions.ReadTimeout], 1, False),
+])
+def test_responses_only_retries_connection_timeout_once(monkeypatch, failures, expected_attempts, completed):
+    posted = []
+
+    def post(*args, **kwargs):
+        posted.append(kwargs["json"])
+        if len(posted) <= len(failures):
+            raise failures[len(posted) - 1]("synthetic timeout")
+        return TerminalResponse([b'data: {"choices":[{"delta":{"content":"connected"},"finish_reason":"stop"}]}'])
+
+    monkeypatch.setattr(genai.requests, "post", post)
+    monkeypatch.setattr(genai.time, "sleep", lambda _: None)
+    config = Config(TokenManager(token(time.time() + 3600)), request_interval=0)
+    response = create_app(config).test_client().post("/v1/responses", json={
+        "model": "DeepSeek-V4.1-Flash", "input": "Synthetic message", "prompt_cache_key": "stable-session", "stream": True,
+    })
+    assert len(posted) == expected_attempts
+    assert all(body == posted[0] for body in posted)
+    events = [json.loads(line[6:]) for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
+    assert events[-1]["type"] == ("response.completed" if completed else "response.failed")
+    if completed:
+        assert events[-1]["response"]["output"][0]["content"][0]["text"] == "connected"
+
+
 def test_failed_model_releases_the_serial_queue():
     config = Config(None, request_interval=0)
 

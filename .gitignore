@@ -12,6 +12,16 @@ build/
 .env.*
 !.env.example
 *-backup.json
+.credentials.yaml
+.dsh/
+genai-browser/
+genai-token.txt
+genai-session.json
+genai-sso.json
+genai-dialogs.json
+runtime-config.json
+settings.local.json
+schoolapi-backups/
 
 # Claude Code local config
 .claude/

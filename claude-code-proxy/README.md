@@ -142,7 +142,7 @@ Environment variables with the `CUSTOM_HEADER_` prefix are automatically convert
 
 ```bash
 # Basic configuration
-OPENAI_API_KEY="sk-your-openai-api-key-here"
+OPENAI_API_KEY="YOUR_OPENAI_API_KEY"
 OPENAI_BASE_URL="https://api.openai.com/v1"
 
 # Enable custom headers (uncomment as needed)

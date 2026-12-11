@@ -123,6 +123,7 @@ def stream_genai_response(chat_info, messages, model, max_tokens, config, thinki
 
     max_retries = 3
     retry_delay = 2.0
+    connection_timeout_retried = False
 
     try:
         for attempt in range(1, max_retries + 1):
@@ -144,6 +145,13 @@ def stream_genai_response(chat_info, messages, model, max_tokens, config, thinki
                 )
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as net_err:
                 logger.warning("Network error (attempt %d): %s", attempt, net_err)
+                if isinstance(net_err, requests.exceptions.ConnectTimeout):
+                    if not connection_timeout_retried and attempt < max_retries:
+                        connection_timeout_retried = True
+                        logger.info("Retrying once after school connection timeout")
+                        continue
+                    yield make_error_chunk("School GenAI connection timed out; retry this turn when the connection recovers", model)
+                    return
                 if attempt < max_retries and not isinstance(net_err, requests.exceptions.Timeout):
                     continue
                 yield make_error_chunk(f"Network error: {net_err}", model)

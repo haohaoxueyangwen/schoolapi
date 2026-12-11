@@ -1,100 +1,38 @@
 # SchoolAPI Bridge
 
-把上海科技大学 GenAI 网页模型接入本机 API，在 DSH 等客户端或代码中自动调用，并保留由客户端执行文件读取、命令行等工具的能力。
+把上海科技大学 GenAI 网页模型接到本机 API，在 DSH 中切换学校模型、继续对话，并使用客户端已有的文件和命令行工具。
 
-**当前版本：0.1.11** · [下载最新版](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) · [完整使用文档](bridge/README.md) · [验收记录](bridge/VALIDATION.md) · [自动测试](https://github.com/haohaoxueyangwen/schoolapi/actions/workflows/schoolapi-bridge.yml)
+[下载最新版](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) · [完整使用指南](bridge/README.md) · [验收记录](bridge/VALIDATION.md) · [GitHub Actions](https://github.com/haohaoxueyangwen/schoolapi/actions/workflows/schoolapi-bridge.yml)
 
-## 可以做什么
+## Windows 快速开始
 
-- **统一使用 Responses**：DSH 的学校模型全部通过 OpenAI Responses 调用，同时提供 Chat Completions 与翻译通道。
-- **客户端执行工具**：把学校模型的动作请求转换为标准调用，由 DSH 或你的程序按自身权限执行，再自动回传结果。
-- **学校模型切换**：动态读取学校模型目录，每次请求使用 `model` 指定模型。
-- **按本地对话隔离**：DSH 新对话首次发消息时创建学校会话，继续旧对话与工具回传复用对应会话；翻译继续使用自己的专用会话。
-- **自动续登**：优先复用学校统一认证会话，再使用保存的账号密码；正常续登不打开网页，学校要求验证码时才需完成一次验证。
-- **思考与翻译**：支持思考开关的模型默认开启；翻译专用通道固定 DeepSeek Flash、关闭思考，复用独立会话。
-- **约 0.5M 本地上下文预算**：默认 524,288 token，约 70% 时由 DSH 自动压缩；学校端实际硬上限尚未验证。
+1. 安装 uv，下载并解压最新源码包。 [安装 uv](https://docs.astral.sh/uv/getting-started/installation/) · [下载源码包](https://github.com/haohaoxueyangwen/schoolapi/releases/latest)
+2. 双击 `start-schoolapi.bat`。首次在本机输入框填写 `账号@密码`，让服务窗口保持运行。需要验证码时，在学校登录页完成验证。
+3. 双击 `sync-models.bat`，选择 DSH 数据目录。在 DSH 的「学校 GenAI（Responses）」下选择模型。克隆仓库时，启动和同步脚本都在 [bridge/](bridge/)。
 
-```mermaid
-flowchart LR
-    A[DSH / SDK / 兼容客户端] --> B[SchoolAPI Bridge]
-    B --> C[学校 GenAI 网页后端]
-    C --> B
-    B --> A
-    A --> D[本机文件与命令行]
-```
+如果要手动配置客户端，请填写以下地址。本机默认密钥是 **`local-proxy`**。
 
-## 三步开始
-
-1. 从 [Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) 下载 `schoolapi-bridge-0.1.11.zip` 并解压，安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
-2. 双击解压目录内的 `start-schoolapi.bat`，首次填写 `账号@密码`，保持服务运行。
-3. 在客户端填写下面的地址和密钥。DSH 选择 OpenAI Responses，然后双击 `sync-models.bat`。学校全部对话模型会出现在同一个“学校 GenAI（Responses）”列表中，原来的学校 Anthropic 路由与重复的 DeepSeek 路由会被替换、移除。
-
-克隆仓库开发时使用 **`bridge/` 目录**，运行其中的 `start-schoolapi.bat` 或 `uv run --locked schoolapi.py --login-window --api-key local-proxy`。
-
-## API 接入
-
-| 用途 | 客户端 Base URL | 完整请求地址 |
+| 用途 | 客户端 Base URL | 请求 |
 | --- | --- | --- |
-| OpenAI Responses / DSH | `http://127.0.0.1:5000/v1` | `POST /v1/responses` |
-| OpenAI Chat Completions | `http://127.0.0.1:5000/v1` | `POST /v1/chat/completions` |
-| 翻译专用 Chat Completions | `http://127.0.0.1:5000/translation/v1` | `POST /translation/v1/chat/completions` |
+| DSH / OpenAI Responses | `http://127.0.0.1:5000/v1` | `POST /v1/responses` |
+| Chat Completions | `http://127.0.0.1:5000/v1` | `POST /v1/chat/completions` |
+| 划词翻译 | `http://127.0.0.1:5000/translation/v1` | `POST /translation/v1/chat/completions` |
 
-默认本地 API Key 为 **`local-proxy`**。模型列表：`GET /v1/models`。例如学校 DeepSeek 的 ID 为 `deepseek-pro`，Kimi 为 `Kimi-k3`，Qwen 为 `qwen-instruct`；以实际返回值为准。
+通过 `GET /v1/models` 查看学校当前可选模型。需要 SDK 示例时可直接查看 [Responses API 指南](bridge/README.md#responses-api)。
 
-### Responses API 示例
+## 对话、续登和压缩
 
-使用 OpenAI Python SDK，将 `base_url` 指向本机服务：
+- 本地新对话首次发消息时分配新的学校会话。继续旧对话和回传工具结果时复用对应会话。
+- 平时聊天默认开启模型支持的思考模式。划词翻译使用独立的学校 DeepSeek Flash 会话，只送当次选段并关闭思考。
+- 学校访问令牌过期时先尝试复用已登录的统一认证会话。学校要求验证码时，按学校页面提示完成验证。也可以双击 `relogin.bat`。
+- DSH 的默认本地工作预算为 524,288 token。自动压缩约在 70% 时触发，也可输入 `/compact`。压缩用摘要替换旧上下文，同一个学校会话可继续使用。学校端输入上限以模型实际表现为准。
 
-```python
-from openai import OpenAI
+## 登录数据与反馈
 
-client = OpenAI(base_url="http://127.0.0.1:5000/v1", api_key="local-proxy")
-response = client.responses.create(
-    model="deepseek-pro",
-    input="用一句话解释波前传感。",
-    reasoning={"effort": "none"},
-)
-print(response.output_text)
-```
+学校凭据和会话保存在本机用户目录。桥接会将客户端提交的本轮输入、上下文及必要的工具结果发给学校模型。若使用文件读取工具，发送范围取决于客户端提供的内容和权限。
 
-支持文本 `input`、`instructions`、`stream=True`、函数工具、`function_call_output` 和 `previous_response_id` 续接。模型返回 `function_call` 时，由客户端执行，并带相同 `call_id` 回传结果；桥接服务本身不执行命令。
+提交问题时，请提供版本、模型和已脱敏的错误码。公开发布流程会扫描已跟踪源码，并检查 ZIP 中的每一项是否与源码一致。 [检查脚本](scripts/verify_public_release.py)
 
-Responses 历史仅缓存在当前 API 进程的内存中，最多 64 条、总计 32 MiB、保留一小时；重启、到期或淘汰后，应重发完整历史。设置 `store=False` 可关闭这份本地缓存。图片/音频输入、托管工具、WebSocket、后台任务和加密思考回放尚未实现；这不是全部 OpenAI 功能的完整替代。详情见[接口说明](bridge/README.md#responses-api)。
+早期管理器仍在仓库中供参考。当前使用说明见 [bridge/README.md](bridge/README.md)，旧管理器说明见 [归档文档](docs/legacy-genai-stack.md)。
 
-## 验证运行状态
-
-启动服务后，在解压目录或仓库的 `bridge/` 目录运行：
-
-```powershell
-# 检查服务、登录及学校模型目录，不请求模型生成
-uv run --locked check_api.py
-
-# 生成一次真实学校 DeepSeek 回复，会使用学校额度
-uv run --locked check_api.py --chat deepseek-pro
-
-# 经 DSH SDK 实际运行一次六位随机数命令并核对结果
-uv run verify-dsh.py --model deepseek-pro
-```
-
-`GET /health` 查看服务与队列；`GET /context`（带本地密钥）查看工作预算、建议压缩阈值和最近用量。桥接对学校端保持单请求、按顺序排队，生成期间不要关闭服务。
-
-## 已验证范围
-
-- 已用学校国产模型完成普通回复与命令行往返，并用学校 Kimi 完成真实知识库代表性读取、总结、写入与回读。
-- Responses 使用官方 OpenAI SDK 验证普通/流式输出、函数工具结果往返，以及存取和删除本地响应缓存。
-- 模型目录出现某个模型，不代表它当前一定可用；GLM 曾出现超时，图片生成接口尚未实现。
-- 全库批量阅读未全部验收通过，不能把代表性读取描述为已读完整知识库。
-- 发布包不包含账号、密码、学校会话、私人笔记或虚拟环境。完整边界见 [VALIDATION.md](bridge/VALIDATION.md)。
-
-## 项目目录
-
-| 位置 | 内容 |
-| --- | --- |
-| [`bridge/`](bridge/) | 当前独立桥接源码、启动入口和依赖锁定 |
-| [`bridge/README.md`](bridge/README.md) | 登录、DSH 同步、Responses、翻译及上下文配置 |
-| [`releases/`](releases/) | 当前源码 ZIP、校验和与版本说明 |
-| [`docs/legacy-genai-stack.md`](docs/legacy-genai-stack.md) | 旧版 GenAI Stack 管理器文档归档 |
-
-启动入口默认仅注册 OpenAI 接口，后续同步模型不会重新启用学校 Anthropic 路由。
-
-采用 MIT License；上游项目与版权说明见 [NOTICE.md](bridge/NOTICE.md)。本项目是独立桥接，不表示学校或模型提供方为其提供官方支持。
+采用 MIT 许可证。SchoolAPI Bridge 是独立项目。 [许可证及上游署名](bridge/NOTICE.md)

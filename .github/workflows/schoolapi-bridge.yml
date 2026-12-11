@@ -2,13 +2,16 @@ name: SchoolAPI Bridge
 on:
   push:
     branches: [main]
-    paths: ['bridge/**', 'releases/**', '.github/workflows/schoolapi-bridge.yml']
   pull_request:
-    paths: ['bridge/**', 'releases/**', '.github/workflows/schoolapi-bridge.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  verify-public-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/verify_public_release.py
   test:
     runs-on: windows-latest
     defaults:
@@ -22,7 +25,7 @@ jobs:
       - run: uv sync --locked --group integration
       - run: uv run --locked --group integration python -m pytest -q
   release:
-    needs: test
+    needs: [test, verify-public-release]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
