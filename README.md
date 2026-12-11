@@ -2,11 +2,11 @@
 
 把上海科技大学 GenAI 网页模型接入本机 API，在 DSH 等客户端或代码中自动调用，并保留由客户端执行文件读取、命令行等工具的能力。
 
-**当前版本：0.1.8** · [下载最新版](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) · [完整使用文档](bridge/README.md) · [验收记录](bridge/VALIDATION.md) · [自动测试](https://github.com/haohaoxueyangwen/schoolapi/actions/workflows/schoolapi-bridge.yml)
+**当前版本：0.1.9** · [下载最新版](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) · [完整使用文档](bridge/README.md) · [验收记录](bridge/VALIDATION.md) · [自动测试](https://github.com/haohaoxueyangwen/schoolapi/actions/workflows/schoolapi-bridge.yml)
 
 ## 可以做什么
 
-- **三种 API 格式**：OpenAI Responses、OpenAI Chat Completions、Anthropic Messages。
+- **统一使用 Responses**：DSH 的学校模型全部通过 OpenAI Responses 调用，同时提供 Chat Completions 与翻译通道。
 - **客户端执行工具**：把学校模型的动作请求转换为标准调用，由 DSH 或你的程序按自身权限执行，再自动回传结果。
 - **学校模型切换**：动态读取学校模型目录，每次请求使用 `model` 指定模型。
 - **复用登录**：首次输入 `账号@密码`，以后使用本机保存的凭据；需要验证码时在学校登录页完成验证。
@@ -24,9 +24,9 @@ flowchart LR
 
 ## 三步开始
 
-1. 从 [Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) 下载 `schoolapi-bridge-0.1.8.zip` 并解压，安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
+1. 从 [Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) 下载 `schoolapi-bridge-0.1.9.zip` 并解压，安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
 2. 双击解压目录内的 `start-schoolapi.bat`，首次填写 `账号@密码`，保持服务运行。
-3. 在客户端填写下面的地址和密钥。DSH 可选择 Anthropic Messages，然后双击 `sync-models.bat` 同步学校模型。
+3. 在客户端填写下面的地址和密钥。DSH 选择 OpenAI Responses，然后双击 `sync-models.bat`。学校全部对话模型会出现在同一个“学校 GenAI（Responses）”列表中，原来的学校 Anthropic 路由与重复的 DeepSeek 路由会被替换、移除。
 
 克隆仓库开发时使用 **`bridge/` 目录**，运行其中的 `start-schoolapi.bat` 或 `uv run --locked schoolapi.py --login-window --api-key local-proxy`。
 
@@ -34,9 +34,8 @@ flowchart LR
 
 | 用途 | 客户端 Base URL | 完整请求地址 |
 | --- | --- | --- |
-| OpenAI Responses | `http://127.0.0.1:5000/v1` | `POST /v1/responses` |
+| OpenAI Responses / DSH | `http://127.0.0.1:5000/v1` | `POST /v1/responses` |
 | OpenAI Chat Completions | `http://127.0.0.1:5000/v1` | `POST /v1/chat/completions` |
-| Anthropic Messages / DSH | `http://127.0.0.1:5000` | `POST /v1/messages` |
 | 翻译专用 Chat Completions | `http://127.0.0.1:5000/translation/v1` | `POST /translation/v1/chat/completions` |
 
 默认本地 API Key 为 **`local-proxy`**。模型列表：`GET /v1/models`。例如学校 DeepSeek 的 ID 为 `deepseek-pro`，Kimi 为 `Kimi-k3`，Qwen 为 `qwen-instruct`；以实际返回值为准。
@@ -94,5 +93,7 @@ uv run verify-dsh.py --model deepseek-pro
 | [`bridge/README.md`](bridge/README.md) | 登录、DSH 同步、Responses、翻译及上下文配置 |
 | [`releases/`](releases/) | 当前源码 ZIP、校验和与版本说明 |
 | [`docs/legacy-genai-stack.md`](docs/legacy-genai-stack.md) | 旧版 GenAI Stack 管理器文档归档 |
+
+启动入口默认仅注册 OpenAI 接口，后续同步模型不会重新启用学校 Anthropic 路由。
 
 采用 MIT License；上游项目与版权说明见 [NOTICE.md](bridge/NOTICE.md)。本项目是独立桥接，不表示学校或模型提供方为其提供官方支持。

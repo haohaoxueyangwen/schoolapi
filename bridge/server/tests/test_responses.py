@@ -100,7 +100,8 @@ def test_invalid_or_interrupted_action_batch_fails_without_executable_events(mon
 @pytest.mark.parametrize('changes', [
     {'input':[{'role':'user','content':[{'type':'input_image','image_url':'http://example.test/a'}]}]},
     {'input':[{'type':'function_call_output','call_id':'missing','output':'data'}]},
-    {'tools':[{'type':'web_search'}]}, {'background':True}, {'include':['reasoning.encrypted_content']},
+    {'tools':[{'type':'web_search'}]}, {'background':True}, {'include':['output_text.logprobs']},
+    {'input':[{'type':'reasoning','encrypted_content':'foreign_ciphertext'},{'role':'user','content':'hi'}]},
     {'text':{'format':{'type':'json_schema'}}}, {'input':[]}, {'stream':'true'}, {'max_output_tokens':0},
     {'tools':[{'type':'function','name':'read','parameters':{'$ref':'https://example.test/schema'}}]},
 ])
@@ -131,6 +132,21 @@ def test_response_cache_is_bounded_and_expires():
     cache.ttl=0
     with pytest.raises(KeyError): cache.get('two')
     with pytest.raises(ValueError): ResponseStore(max_bytes=1).put({'id':'large'},[])
+
+
+def test_dsh_optional_encrypted_field_stays_null_and_plaintext_replay_works(monkeypatch):
+    posted=[]
+    monkeypatch.setattr(genai.requests,'post',lambda *a,**k:posted.append(k['json']) or Reply('DSH compatible'))
+    client=create_app(Config(Token(),request_interval=0)).test_client()
+    body={'model':MODEL,'input':'hello','store':False,'reasoning':{'effort':'high','summary':'auto'},'include':['reasoning.encrypted_content']}
+    first=client.post('/v1/responses',json=body)
+    assert first.status_code==200
+    thinking=next(item for item in first.json['output'] if item['type']=='reasoning')
+    assert thinking['encrypted_content'] is None and thinking['summary'][0]['text']=='upstream explanation'
+    replay={**body,'input':[{'role':'user','content':'hello'}]+first.json['output']+[{'role':'user','content':'continue the actual conversation'}]}
+    second=client.post('/v1/responses',json=replay)
+    assert second.status_code==200 and len(posted)==2
+    assert 'upstream explanation' not in json.dumps(posted[1]), 'Reasoning must not become a new user instruction'
 
 
 def test_stream_delivers_text_before_upstream_completion(monkeypatch):

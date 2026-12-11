@@ -7,8 +7,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo DSH / Anthropic: http://127.0.0.1:5000
-echo OpenAI: http://127.0.0.1:5000/v1
+echo DSH / Responses: http://127.0.0.1:5000/v1
 echo Local API Key: local-proxy
-uv run --locked schoolapi.py --login-window --host 127.0.0.1 --port 5000 --api-format both --api-key local-proxy %*
+uv run --locked schoolapi.py --login-window --host 127.0.0.1 --port 5000 --api-format openai --api-key local-proxy %*
 if errorlevel 1 pause

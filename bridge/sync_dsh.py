@@ -14,6 +14,13 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 ROOT = Path(__file__).resolve().parent
+PROVIDER = "school-web"
+RETIRED_PROVIDERS = {"school-deepseek-responses"}
+
+
+def api_root(base_url):
+    value = base_url.rstrip("/")
+    return value[:-3] if value.endswith("/v1") else value
 
 
 @contextmanager
@@ -73,7 +80,7 @@ def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_secon
                        "maxTokens": 8192, "input": ["text"],
                        "contextWindow": model.get("context_window") if type(model.get("context_window")) is int and model["context_window"] >= 32768 else 524288})
         if model.get("supports_thinking"):
-            models[-1]["reasoningEfforts"] = {"off": "off", "high": "high"}
+            models[-1]["reasoningEfforts"] = {"off": "none", "high": "high"}
     if not models:
         raise ValueError("The school returned no conversation models; configuration was not changed")
     yaml = YAML()
@@ -98,12 +105,16 @@ def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_secon
         providers = entry.setdefault("config", {}).setdefault("providers", {})
         if not isinstance(providers, dict):
             raise ValueError("Unsupported DSH providers format")
-        providers["school-web"] = {
-            "displayName": "学校 GenAI（网页额度）", "api": "anthropic-messages",
-            "apiKeyEnv": "SCHOOLAPI_LOCAL_KEY", "baseURL": base_url.rstrip("/"),
+        providers[PROVIDER] = {
+            "displayName": "学校 GenAI（Responses）", "api": "openai-responses",
+            "apiKeyEnv": "SCHOOLAPI_LOCAL_KEY", "baseURL": api_root(base_url) + "/v1",
             "retryPolicy": {"mode": "normal", "maxRetries": 0}, "models": models,
-            "streamIdleTimeoutMs": 900000,
+            "streamIdleTimeoutMs": 900000, "reasoning": "high",
+            "compat": {"supportsDeveloperRole": False, "supportsStrictMode": True,
+                       "supportsLongCacheRetention": False},
         }
+        for retired in RETIRED_PROVIDERS:
+            providers.pop(retired, None)
         refs["SCHOOLAPI_LOCAL_KEY"] = api_key
         compaction = next((item for item in entries if isinstance(item, dict) and item.get("id") == "compaction-basic"), None)
         if compaction is None:
@@ -114,6 +125,12 @@ def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_secon
             raise ValueError("Unsupported DSH compaction configuration")
         settings.setdefault("auto", True)
         policies = settings.setdefault("modelPolicies", [])
+        for policy in list(policies):
+            if isinstance(policy, dict) and policy.get("provider") in RETIRED_PROVIDERS:
+                if not any(isinstance(other, dict) and other.get("provider") == PROVIDER
+                           and other.get("model") == policy.get("model") for other in policies):
+                    policies.append({**policy, "provider": PROVIDER})
+                policies.remove(policy)
         for model in models:
             if not any(isinstance(policy, dict) and policy.get("provider") == "school-web"
                        and policy.get("model") == model["id"] for policy in policies):
@@ -122,9 +139,12 @@ def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_secon
         default = next((item for item in entries if isinstance(item, dict) and item.get("id") == "agent-default-model"), None)
         if default and isinstance(default.get("config"), dict):
             selection = default["config"]
+            if selection.get("provider") in RETIRED_PROVIDERS:
+                selection["provider"] = PROVIDER
             supported = {item["id"] for item in models if "reasoningEfforts" in item}
             if selection.get("provider") == "school-web" and selection.get("model") in supported:
-                selection["reasoningEffort"] = "high"
+                if selection.get("reasoningEffort") is None:
+                    selection["reasoningEffort"] = "high"
         content = {}
         for path, data in ((profile, entries), (credentials, store)):
             buffer = io.StringIO()
@@ -175,7 +195,7 @@ def main():
             if not chosen:
                 parser.exit(1, "DSH directory selection cancelled.\n")
             home, selected = Path(chosen), True
-        response = requests.get(args.base_url.rstrip("/") + "/v1/models",
+        response = requests.get(api_root(args.base_url) + "/v1/models",
                                 headers={"Authorization": "Bearer " + args.api_key}, timeout=30)
         response.raise_for_status()
         models = sync_catalog(home, response.json()["data"], args.base_url, args.api_key, dry_run=args.dry_run)

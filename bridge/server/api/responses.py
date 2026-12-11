@@ -87,8 +87,11 @@ def prepare(body, config):
     for key in ("stream", "store", "parallel_tool_calls", "background"):
         if key in body and type(body[key]) is not bool:
             raise ValueError(key + " must be a boolean")
-    if body.get("background") or body.get("conversation") or body.get("include"):
-        raise ValueError("Background jobs, Conversations and include fields are not implemented")
+    if body.get("background") or body.get("conversation"):
+        raise ValueError("Background jobs and Conversations are not implemented")
+    include = body.get("include") or []
+    if not isinstance(include, list) or any(value != "reasoning.encrypted_content" for value in include):
+        raise ValueError("Unsupported Responses include field")
     if body.get("truncation", "disabled") != "disabled":
         raise ValueError("Automatic Responses truncation is not implemented")
     text_options = body.get("text") or {}
@@ -212,7 +215,7 @@ def response_events(body, config, prepared):
                     if kind not in blocks:
                         index = len(response["output"])
                         item = ({"type": "message", "id": _id("msg_"), "role": "assistant", "status": "in_progress", "content": []}
-                                if kind == "message" else {"type": "reasoning", "id": _id("rs_"), "status": "in_progress", "summary": []})
+                                if kind == "message" else {"type": "reasoning", "id": _id("rs_"), "status": "in_progress", "summary": [], "encrypted_content": None})
                         response["output"].append(item)
                         blocks[kind] = (index, item)
                         yield event("response.output_item.added", output_index=index, item=item)

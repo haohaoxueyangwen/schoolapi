@@ -33,7 +33,7 @@ parser.add_argument('--api-key', type=str, default=None,
                     help='API key for client authentication (or set API_KEY env var)')
 parser.add_argument('--api-format', type=str, default=None,
                     choices=['openai', 'anthropic', 'both'],
-                    help='API format: openai, anthropic, or both (default: API_FORMAT env var or both)')
+                    help='API format: openai, anthropic, or both (default: API_FORMAT env var or openai)')
 args = parser.parse_args()
 token_file = Path(args.token_file or os.environ.get("GENAI_TOKEN_FILE", "~/.claude/genai-token.txt")).expanduser()
 token_input = args.token or os.environ.get("GENAI_TOKEN")
@@ -77,7 +77,7 @@ config = Config(
     port=args.port,
     api_key=args.api_key or os.environ.get("API_KEY"),
     debug=args.debug,
-    api_format=args.api_format or os.environ.get("API_FORMAT", "both"),
+    api_format=args.api_format or os.environ.get("API_FORMAT", "openai"),
     request_interval=args.interval,
     default_thinking=not args.no_thinking,
     context_window=args.context_window,

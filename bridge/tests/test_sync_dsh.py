@@ -30,7 +30,8 @@ def test_sync_preserves_other_providers_secrets_and_comments(dsh_home):
     providers = entries[0]["config"]["providers"]
     assert providers["existing"]["baseURL"] == "http://localhost:8897/v1"
     assert entries[1]["id"] == "another-plugin"
-    assert providers["school-web"]["baseURL"] == "http://127.0.0.1:5000"
+    assert providers["school-web"]["baseURL"] == "http://127.0.0.1:5000/v1"
+    assert providers["school-web"]["api"] == "openai-responses"
     assert providers["school-web"]["streamIdleTimeoutMs"] == 900000
     assert store["refs"] == {"EXISTING_KEY": "original-secret", "SCHOOLAPI_LOCAL_KEY": "local-key"}
     assert store["records"]["untouched"]["kind"] == "api-key"
@@ -98,8 +99,8 @@ def test_thinking_default_is_scoped_to_supported_school_selection(dsh_home):
     entries = YAML().load(profile)
     default = next(item for item in entries if item["id"] == "agent-default-model")
     assert default["config"]["reasoningEffort"] == "high"
-    assert models[0]["reasoningEfforts"] == {"off": "off", "high": "high"}
-    assert "reasoning" not in entries[0]["config"]["providers"]["school-web"]
+    assert models[0]["reasoningEfforts"] == {"off": "none", "high": "high"}
+    assert entries[0]["config"]["providers"]["school-web"]["reasoning"] == "high"
 
 
 def test_context_policy_keeps_other_routes_and_existing_preferences(dsh_home):
@@ -115,3 +116,28 @@ def test_context_policy_keeps_other_routes_and_existing_preferences(dsh_home):
     school = policies[1]
     assert school == {"provider": "school-web", "model": "deepseek-pro", "thresholdRatio": .7,
                       "headroomTokens": 16384, "retainRatio": .2, "maxTokens": 8192}
+
+
+def test_unifies_old_routes_and_keeps_model_choice_and_custom_policy(dsh_home):
+    profile = dsh_home / "profiles/desktop/cordis.patch.yml"
+    yaml = YAML()
+    rows = yaml.load(profile)
+    providers = rows[0]["config"]["providers"]
+    providers["school-web"] = {"api": "anthropic-messages"}
+    providers["school-deepseek-responses"] = {"api": "openai-responses"}
+    rows.extend([
+        {"id": "agent-default-model", "config": {"provider": "school-deepseek-responses", "model": "deepseek-pro", "reasoningEffort": "off"}},
+        {"id": "compaction-basic", "config": {"modelPolicies": [{"provider": "school-deepseek-responses", "model": "deepseek-pro", "thresholdRatio": .55}]}},
+    ])
+    with profile.open("w", encoding="utf-8") as handle: yaml.dump(rows, handle)
+    models = sync_dsh.sync_catalog(dsh_home, CATALOG + [{"id": "qwen-instruct", "name": "Qwen"}], "http://localhost:5000/v1/", "key")
+    rows = yaml.load(profile)
+    providers = rows[0]["config"]["providers"]
+    assert "school-deepseek-responses" not in providers
+    assert providers["school-web"]["api"] == "openai-responses"
+    assert providers["school-web"]["baseURL"] == "http://localhost:5000/v1"
+    assert [m["id"] for m in models] == ["deepseek-pro", "qwen-instruct"]
+    assert next(r["config"] for r in rows if r["id"] == "agent-default-model") == {"provider": "school-web", "model": "deepseek-pro", "reasoningEffort": "off"}
+    policies = next(r["config"] for r in rows if r["id"] == "compaction-basic")["modelPolicies"]
+    assert policies[0] == {"provider": "school-web", "model": "deepseek-pro", "thresholdRatio": .55}
+    assert not any(p["provider"] == "school-deepseek-responses" for p in policies)

@@ -2,7 +2,7 @@
 
 把上海科技大学 GenAI 网页会话接到本机 API，在 DSH 等客户端中使用学校网页额度，并由客户端执行命令行等操作。
 
-提供 OpenAI Responses、OpenAI Chat Completions 与 Anthropic Messages 三种接口。学校侧接收文字操作说明和必要结果，本地桥接把模型的动作请求转换为标准工具调用。模型选择由每次请求中的 `model` 决定，列表从学校动态获取。
+默认使用 OpenAI Responses 接入 DSH，并提供 OpenAI Chat Completions 与翻译专用通道。学校侧接收文字操作说明和必要结果，本地桥接把模型的动作请求转换为标准工具调用。模型选择由每次请求中的 `model` 决定，列表从学校动态获取。
 
 ## 三步使用
 
@@ -12,8 +12,8 @@
 
 | 配置项 | DSH 填写内容 |
 |---|---|
-| API 协议 | `Anthropic Messages` |
-| 基础 URL | `http://127.0.0.1:5000` |
+| API 协议 | `OpenAI Responses` |
+| 基础 URL | `http://127.0.0.1:5000/v1` |
 | API Key | `local-proxy` |
 | 模型 ID | 点击获取可用模型，按学校实际返回值选择 |
 
@@ -42,7 +42,7 @@ with client.responses.stream(model="deepseek-pro", input="解释参考波前的�
     final = stream.get_final_response()
 ```
 
-Python SDK 需单独安装；在包目录执行 `uv sync --locked --group integration` 也会安装验收所用 SDK。原有 DSH Anthropic 接口保持可用。
+Python SDK 需单独安装；在包目录执行 `uv sync --locked --group integration` 也会安装验收所用 SDK。0.1.9 起，启动入口仅注册 OpenAI 接口，DSH 统一使用 Responses。
 
 支持的内容：
 
@@ -52,7 +52,7 @@ Python SDK 需单独安装；在包目录执行 `uv sync --locked --group integr
 - 将模型返回的 `function_call` 交给客户端执行，用相同 `call_id` 提交 `function_call_output`。请求中的完整历史或 `previous_response_id` 都可用于接续；桥接不执行命令，不自动补问。
 - `GET /v1/responses/{id}` 与 `DELETE /v1/responses/{id}`，受相同本地密钥保护。`store` 默认开启，缓存仅在当前进程内存中，最多 64 条、总计 32 MiB、保留一小时。重启、超时或淘汰后返回 404，应重发完整历史；`store: false` 不保存。`instructions` 不随 `previous_response_id` 自动继承，需要时每轮提供。
 
-当前只实现文本与客户端函数工具，不实现图片/音频输入、托管搜索、文件搜索、计算机工具、WebSocket、后台生成、Conversations、结构化输出格式或加密思考回放。不支持的这些能力会明确报错。思考由学校真实返回内容映射；温度、top-p 等采样参数未映射到学校端，不保证完全替代所有依赖官方 OpenAI 特性的应用。翻译专用通道仍使用 Chat Completions。
+当前只实现文本与客户端函数工具，不实现图片/音频输入、托管搜索、文件搜索、计算机工具、WebSocket、后台生成、Conversations、结构化输出格式或加密思考回放。不支持的这些能力会明确报错。兼容 DSH 请求可选的 `reasoning.encrypted_content` 字段；学校没有该数据时明确返回 `null`，不制造密文，仍转发真实思考内容，外来非空密文回放会拒绝。温度、top-p 等采样参数未映射到学校端，不保证完全替代所有依赖官方 OpenAI 特性的应用。翻译专用通道仍使用 Chat Completions。
 
 ### 翻译专用 API
 
@@ -78,7 +78,7 @@ Python SDK 需单独安装；在包目录执行 `uv sync --locked --group integr
 
 双击 `sync-models.bat` 时，默认读取 `DSH_HOME` 或 `~/.dsh`。找不到现有配置时会弹出目录选择框，选择包含 `profiles` 和 `.credentials.yaml` 的 **DSH 数据目录**。成功后将路径保存到本机 `settings.local.json`，下次不用重新选择。同步不需要 Node.js 或 DSH 源码目录。
 
-同步只更新 `school-web` 提供商和它的本地密钥引用，保留其他配置。原配置备份位于 DSH 数据目录下的 `schoolapi-backups`。该目录属于本机数据，不需要上传 GitHub。也可复制 `settings.example.json` 为 `settings.local.json` 后自行填写目录。
+同步只更新统一的 `school-web` 提供商（显示为“学校 GenAI（Responses）”）和它的本地密钥引用，保留其他配置。旧学校 Anthropic 路由原位替换为 Responses，重复的 `school-deepseek-responses` 路由移除，默认选择和压缩策略迁移到统一提供商。全部学校对话模型出现在同一模型菜单，后续重新同步不会恢复 Anthropic。原配置备份位于 DSH 数据目录下的 `schoolapi-backups`。该目录属于本机数据，不需要上传 GitHub。也可复制 `settings.example.json` 为 `settings.local.json` 后自行填写目录。
 
 学校路由的流式空闲等待设为 15 分钟，供串行排队和缓冲工具回复使用。SSE ping 只维持连接，不能代替 DSH 对实际模型输出的等待计时；超长队列仍可能超时，不建议同时启动大量批次。学校连接本身的无输出或网络超时会另行报错。
 
