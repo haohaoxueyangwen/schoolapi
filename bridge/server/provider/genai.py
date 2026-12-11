@@ -305,7 +305,7 @@ def stream_genai_response(chat_info, messages, model, max_tokens, config, thinki
         yield make_error_chunk(str(e), model)
 
 
-def stream_genai_response_with_tools(chat_info, messages, model, max_tokens, config, allowed_tool_names=None, thinking=None):
+def stream_genai_response_with_tools(chat_info, messages, model, max_tokens, config, allowed_tool_names=None, thinking=None, chat_group_id=None):
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
     created = int(datetime.now().timestamp())
 
@@ -343,7 +343,7 @@ def stream_genai_response_with_tools(chat_info, messages, model, max_tokens, con
             sent_role = True
         return make_chunk(delta)
 
-    for line in stream_genai_response(chat_info, messages, model, max_tokens, config, thinking=thinking):
+    for line in stream_genai_response(chat_info, messages, model, max_tokens, config, thinking=thinking, chat_group_id=chat_group_id):
         if not line.startswith("data: "):
             continue
         data_str = line[6:].split("\n\n", 1)[0].strip()

@@ -24,8 +24,10 @@ class ResponseStore:
             if now - self._records[key][0] >= self.ttl:
                 self._remove(key)
 
-    def put(self, response, history):
+    def put(self, response, history, chat_group_id=None):
         record = {"response": response, "history": history}
+        if chat_group_id is not None:
+            record["chat_group_id"] = chat_group_id
         size = len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
         if size > self.max_bytes:
             raise ValueError("Response history exceeds the local storage budget; use store:false and replay input")

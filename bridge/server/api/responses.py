@@ -13,6 +13,7 @@ from provider.genai import stream_genai_response, stream_genai_response_with_too
 from provider.streaming import stream_with_keepalive
 from provider.usage import estimate_text
 from provider.web_payload import split_current_turn
+from provider.conversations import client_session_key, school_chat_group
 from tools.prompts import inject_tool_prompt
 
 responses_bp = Blueprint("responses", __name__)
@@ -81,7 +82,7 @@ def input_messages(items):
     return messages
 
 
-def prepare(body, config):
+def prepare(body, config, session_key=None):
     if not isinstance(body, dict) or "input" not in body:
         raise ValueError("Missing input")
     for key in ("stream", "store", "parallel_tool_calls", "background"):
@@ -106,11 +107,14 @@ def prepare(body, config):
     if type(cap) is not int or cap <= 0:
         raise ValueError("max_output_tokens must be a positive integer")
     history = []
+    previous_group = None
     previous = body.get("previous_response_id")
     if previous is not None:
         if not isinstance(previous, str):
             raise ValueError("previous_response_id must be a string")
-        history = config.response_store.get(previous)["history"]
+        stored = config.response_store.get(previous)
+        history = stored["history"]
+        previous_group = stored.get("chat_group_id")
     current = body["input"]
     if isinstance(current, str):
         current = [{"role": "user", "content": current}]
@@ -161,11 +165,11 @@ def prepare(body, config):
     split_current_turn(messages)
     if len(json.dumps(history, ensure_ascii=False).encode("utf-8")) > config.response_store.max_bytes // 2:
         raise ValueError("Input history exceeds the local Responses memory budget")
-    return history, messages, allowed, validators, choice
+    return history, messages, allowed, validators, choice, school_chat_group(session_key, previous_group)
 
 
 def response_events(body, config, prepared):
-    history, messages, allowed, validators, choice = prepared
+    history, messages, allowed, validators, choice, chat_group_id = prepared
     response = {"id": _id("resp_"), "object": "response", "created_at": int(time.time()),
                 "status": "in_progress", "model": body["model"], "output": [], "error": None,
                 "incomplete_details": None, "usage": None, "instructions": body.get("instructions"),
@@ -186,8 +190,9 @@ def response_events(body, config, prepared):
 
     yield event("response.created", response=response)
     yield event("response.in_progress", response=response)
-    source = (stream_genai_response_with_tools("", messages, body["model"], response["max_output_tokens"], config, allowed, thinking=request_thinking(body, config))
-              if allowed else stream_genai_response("", messages, body["model"], response["max_output_tokens"], config, thinking=request_thinking(body, config)))
+    options = {"thinking": request_thinking(body, config), "chat_group_id": chat_group_id}
+    source = (stream_genai_response_with_tools("", messages, body["model"], response["max_output_tokens"], config, allowed, **options)
+              if allowed else stream_genai_response("", messages, body["model"], response["max_output_tokens"], config, **options))
     blocks, calls, terminal = {}, [], False
     try:
         for chunk in source:
@@ -272,7 +277,7 @@ def response_events(body, config, prepared):
         response["status"] = "completed"
         response["completed_at"] = int(time.time())
         if response["store"]:
-            config.response_store.put(response, history + response["output"])
+            config.response_store.put(response, history + response["output"], chat_group_id)
         yield event("response.completed", response=response)
     except Exception as error:
         response["status"] = "failed"
@@ -290,21 +295,23 @@ def create_response():
     config = current_app.config["APP_CONFIG"]
     body = request.get_json(silent=True)
     try:
-        prepared = prepare(body, config)
+        prepared = prepare(body, config, client_session_key(body, request.headers) if isinstance(body, dict) else None)
     except KeyError:
         return openai_error("Previous response is missing, expired, evicted or from before an API restart; replay full input", code="previous_response_not_found", status=404)
     except (ValueError, TypeError, AttributeError, SchemaError) as error:
         return openai_error(str(error))
     stream = stream_with_keepalive(response_events(body, config, prepared), config, ": ping\n\n")
     if body.get("stream", False):
-        return Response(stream_with_context(stream), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        return Response(stream_with_context(stream), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-SchoolAPI-Chat-Group": prepared[-1]})
     try:
         for chunk in stream:
             for line in chunk.splitlines():
                 if line.startswith("data: "):
                     data = json.loads(line[6:])
                     if data["type"] == "response.completed":
-                        return jsonify(data["response"])
+                        response = jsonify(data["response"])
+                        response.headers["X-SchoolAPI-Chat-Group"] = prepared[-1]
+                        return response
                     if data["type"] == "response.failed":
                         return openai_error(data["response"]["error"]["message"], error_type="api_error", code="upstream_error", status=502)
     finally:

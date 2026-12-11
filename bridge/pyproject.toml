@@ -1,6 +1,6 @@
 [project]
 name = "schoolapi-bridge"
-version = "0.1.10"
+version = "0.1.11"
 description = "ShanghaiTech GenAI web quota bridge for DSH and OpenAI-compatible clients"
 readme = "README.md"
 requires-python = ">=3.11"

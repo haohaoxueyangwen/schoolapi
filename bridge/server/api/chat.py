@@ -19,6 +19,7 @@ from provider.streaming import stream_with_keepalive
 from config import request_thinking
 from genai_types import new_chat_group_id
 from provider.web_payload import split_current_turn
+from provider.conversations import client_session_key, school_chat_group
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,13 @@ def chat_completions():
                 return openai_error("Translation endpoint accepts text requests without tools")
             model = "deepseek-pro"
             options = {"thinking": False, "chat_group_id": new_chat_group_id("translation")}
+        else:
+            try:
+                session_key = client_session_key(req_data, request.headers)
+                if session_key is not None:
+                    options["chat_group_id"] = school_chat_group(session_key)
+            except ValueError as error:
+                return openai_error(str(error))
 
         has_tools = bool(tools) and tool_choice != "none"
         allowed_tool_names = {
@@ -77,7 +85,7 @@ def chat_completions():
 
         def factory(current_messages):
             return stream_genai_response_with_tools(
-                chat_info, current_messages, model, max_tokens, config, allowed_tool_names, thinking=thinking
+                chat_info, current_messages, model, max_tokens, config, allowed_tool_names, **options
             )
 
         if stream:
@@ -95,6 +103,7 @@ def chat_completions():
                     'Connection': 'keep-alive',
                     'Content-Type': 'text/event-stream; charset=utf-8',
                     'X-Accel-Buffering': 'no',
+                    **({'X-SchoolAPI-Chat-Group': options['chat_group_id']} if options.get('chat_group_id') else {}),
                 }
             )
 
@@ -171,7 +180,10 @@ def chat_completions():
                 },
                 "schoolapi_usage": usage_source,
             }
-            return jsonify(response)
+            result = jsonify(response)
+            if options.get('chat_group_id'):
+                result.headers['X-SchoolAPI-Chat-Group'] = options['chat_group_id']
+            return result
 
     except Exception as e:
         logger.exception("[%s] Unhandled error", request_id)
