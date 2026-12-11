@@ -1,6 +1,6 @@
 [project]
 name = "schoolapi-bridge"
-version = "0.1.7"
+version = "0.1.8"
 description = "ShanghaiTech GenAI web quota bridge for DSH and OpenAI-compatible clients"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,11 +12,12 @@ dependencies = [
     "requests>=2.32.5,<3",
     "playwright>=1.58,<2",
     "ruamel.yaml>=0.18,<0.20",
+    "jsonschema>=4.25,<5",
 ]
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
-integration = ["deepseek-harness-sdk==0.2.3a3"]
+integration = ["deepseek-harness-sdk==0.2.3a3", "openai>=3.66,<4"]
 
 [tool.pytest.ini_options]
 pythonpath = ["server", "."]

@@ -2,7 +2,7 @@
 
 把上海科技大学 GenAI 网页会话接到本机 API，在 DSH 等客户端中使用学校网页额度，并由客户端执行命令行等操作。
 
-提供 OpenAI Chat Completions 与 Anthropic Messages 两种接口。学校侧接收文字操作说明和必要结果，本地桥接把模型的动作请求转换为标准工具调用。模型选择由每次请求中的 `model` 决定，列表从学校动态获取。
+提供 OpenAI Responses、OpenAI Chat Completions 与 Anthropic Messages 三种接口。学校侧接收文字操作说明和必要结果，本地桥接把模型的动作请求转换为标准工具调用。模型选择由每次请求中的 `model` 决定，列表从学校动态获取。
 
 ## 三步使用
 
@@ -18,6 +18,41 @@
 | 模型 ID | 点击获取可用模型，按学校实际返回值选择 |
 
 OpenAI 兼容客户端使用 `http://127.0.0.1:5000/v1`，密钥和模型 ID 相同。例如学校当前的 DeepSeek ID 为 `deepseek-pro`，Qwen 为 `qwen-instruct`，Kimi 为 `Kimi-k3`。实际 ID 以 `/v1/models` 返回为准。
+
+### Responses API
+
+从 0.1.8 起支持 `POST /v1/responses`，Base URL 为 `http://127.0.0.1:5000/v1`，使用同一本地密钥。接口形式参考 [OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) 和[流式事件定义](https://developers.openai.com/api/reference/resources/responses/streaming-events)。
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:5000/v1", api_key="local-proxy")
+response = client.responses.create(
+    model="deepseek-pro",
+    input="请用一句话解释波前传感。",
+    reasoning={"effort": "none"},
+)
+print(response.output_text)
+
+# 使用相同接口接收增量文本
+with client.responses.stream(model="deepseek-pro", input="解释参考波前的作用。") as stream:
+    for event in stream:
+        if event.type == "response.output_text.delta":
+            print(event.delta, end="", flush=True)
+    final = stream.get_final_response()
+```
+
+Python SDK 需单独安装；在包目录执行 `uv sync --locked --group integration` 也会安装验收所用 SDK。原有 DSH Anthropic 接口保持可用。
+
+支持的内容：
+
+- 字符串或文本消息数组 `input`、本轮 `instructions`、`reasoning.effort` 思考开关和 `max_output_tokens`。
+- 流式 `response.created`、文本/思考增量、函数参数、输出项完成及 `response.completed`；异常返回 `response.failed`，不伪装成成功。
+- `tools` 中的 `type: function`、`tool_choice` 和 `parallel_tool_calls`。函数参数按声明的 JSON Schema 在本地验证，外部 Schema 引用不受支持；整批验证通过才发布可执行项。
+- 将模型返回的 `function_call` 交给客户端执行，用相同 `call_id` 提交 `function_call_output`。请求中的完整历史或 `previous_response_id` 都可用于接续；桥接不执行命令，不自动补问。
+- `GET /v1/responses/{id}` 与 `DELETE /v1/responses/{id}`，受相同本地密钥保护。`store` 默认开启，缓存仅在当前进程内存中，最多 64 条、总计 32 MiB、保留一小时。重启、超时或淘汰后返回 404，应重发完整历史；`store: false` 不保存。`instructions` 不随 `previous_response_id` 自动继承，需要时每轮提供。
+
+当前只实现文本与客户端函数工具，不实现图片/音频输入、托管搜索、文件搜索、计算机工具、WebSocket、后台生成、Conversations、结构化输出格式或加密思考回放。不支持的这些能力会明确报错。思考由学校真实返回内容映射；温度、top-p 等采样参数未映射到学校端，不保证完全替代所有依赖官方 OpenAI 特性的应用。翻译专用通道仍使用 Chat Completions。
 
 ### 翻译专用 API
 

@@ -7,6 +7,7 @@ import requests
 from auth.cas_login import LoginError
 from auth.token_manager import TokenExpiredError, TokenManager
 from provider.request_queue import SerialRequestQueue
+from provider.response_state import ResponseStore
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class Config:
     context_window: int = 524288
     context_usage: dict = field(default_factory=dict, repr=False)
     upstream_lock: SerialRequestQueue = field(default_factory=SerialRequestQueue, repr=False)
+    response_store: ResponseStore = field(default_factory=ResponseStore, repr=False)
 
 
 GENAI_URL = "https://genai.shanghaitech.edu.cn/htk/chat/start/chat"

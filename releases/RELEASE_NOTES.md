@@ -1,20 +1,18 @@
-SchoolAPI Bridge 0.1.7
+SchoolAPI Bridge 0.1.8
 
-通过本机 OpenAI Chat Completions / Anthropic Messages API 使用上海科技大学 GenAI 网页模型，并由 DSH 执行本地工具。
+新增 OpenAI Responses 接口，并重写项目首页；旧版 GenAI Stack 管理器文档移至 docs/legacy-genai-stack.md。
 
-- 复用本机登录凭据，学校模型列表动态同步。
-- 修正本轮输入重复、200 字截断和 Kimi 原生动作帧漏解析。
-- 单请求按顺序排队，学校路由流式等待 15 分钟。
-- 支持思考的模型默认开启；翻译专用通道固定 DeepSeek Flash、关闭思考并持久复用独立会话。
-- 默认本地上下文预算 524,288 token（约 0.5M），约 70% 时压缩；学校端硬上限尚未验证。
-- 本机 122 项测试通过；GitHub 发布流程会先重新运行测试并核对源码包校验和。
+- POST /v1/responses：文本输入、instructions、普通及流式输出、思考内容、用量统计。
+- 客户端函数工具：function_call / function_call_output，支持完整历史或 previous_response_id 续接。参数按 JSON Schema 在本地整批验证后才发布；失败明确报错，不自动补问。
+- GET /v1/responses/{id} 和 DELETE /v1/responses/{id}：响应缓存仅在当前 API 进程内存中，受条数、字节和一小时期限限制，重启后需重发历史；可用 store:false 关闭缓存。
+- 官方 OpenAI SDK 普通/流式命令往返通过；真实学校 Kimi 也完成一次命令读取测试笔记、回传结果并流式总结，准确引用预先未告知的随机标记。
+- 完整源码包本机 147 项测试通过；发布流程会在 GitHub 再次测试并核对 ZIP 校验和。
+- 继续提供 Chat Completions、Anthropic Messages、独立 DeepSeek Flash 翻译通道和约 0.5M 本地上下文预算。
 
-解压源码包后安装 uv，双击 start-schoolapi.bat；首次填写账号@密码。凭据仅保存在本机，本发行包不包含任何学校账号、密码、会话记录或私人笔记。
+Responses 当前覆盖文本和客户端函数工具；图片/音频输入、托管工具、WebSocket、后台任务、Conversations、结构化输出与加密思考回放尚未实现。学校端上下文硬上限未验证。
 
-接口：
-- DSH / Anthropic：http://127.0.0.1:5000
-- OpenAI：http://127.0.0.1:5000/v1
-- 翻译：http://127.0.0.1:5000/translation/v1
-- 默认本地密钥：local-proxy
+解压源码包并安装 uv，双击 start-schoolapi.bat；首次填写账号@密码。包内不含学校登录凭据、会话记录、私人笔记或虚拟环境。
 
-详细使用方法和已验证范围见源码包内 README.md 与 VALIDATION.md。
+Base URL：http://127.0.0.1:5000/v1
+默认本地密钥：local-proxy
+模型 ID：以 GET /v1/models 为准。
