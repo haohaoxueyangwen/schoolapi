@@ -2,14 +2,14 @@
 
 把上海科技大学 GenAI 网页模型接入本机 API，在 DSH 等客户端或代码中自动调用，并保留由客户端执行文件读取、命令行等工具的能力。
 
-**当前版本：0.1.9** · [下载最新版](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) · [完整使用文档](bridge/README.md) · [验收记录](bridge/VALIDATION.md) · [自动测试](https://github.com/haohaoxueyangwen/schoolapi/actions/workflows/schoolapi-bridge.yml)
+**当前版本：0.1.10** · [下载最新版](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) · [完整使用文档](bridge/README.md) · [验收记录](bridge/VALIDATION.md) · [自动测试](https://github.com/haohaoxueyangwen/schoolapi/actions/workflows/schoolapi-bridge.yml)
 
 ## 可以做什么
 
 - **统一使用 Responses**：DSH 的学校模型全部通过 OpenAI Responses 调用，同时提供 Chat Completions 与翻译通道。
 - **客户端执行工具**：把学校模型的动作请求转换为标准调用，由 DSH 或你的程序按自身权限执行，再自动回传结果。
 - **学校模型切换**：动态读取学校模型目录，每次请求使用 `model` 指定模型。
-- **复用登录**：首次输入 `账号@密码`，以后使用本机保存的凭据；需要验证码时在学校登录页完成验证。
+- **自动续登**：优先复用学校统一认证会话，再使用保存的账号密码；正常续登不打开网页，学校要求验证码时才需完成一次验证。
 - **思考与翻译**：支持思考开关的模型默认开启；翻译专用通道固定 DeepSeek Flash、关闭思考，复用独立会话。
 - **约 0.5M 本地上下文预算**：默认 524,288 token，约 70% 时由 DSH 自动压缩；学校端实际硬上限尚未验证。
 
@@ -24,7 +24,7 @@ flowchart LR
 
 ## 三步开始
 
-1. 从 [Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) 下载 `schoolapi-bridge-0.1.9.zip` 并解压，安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
+1. 从 [Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest) 下载 `schoolapi-bridge-0.1.10.zip` 并解压，安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
 2. 双击解压目录内的 `start-schoolapi.bat`，首次填写 `账号@密码`，保持服务运行。
 3. 在客户端填写下面的地址和密钥。DSH 选择 OpenAI Responses，然后双击 `sync-models.bat`。学校全部对话模型会出现在同一个“学校 GenAI（Responses）”列表中，原来的学校 Anthropic 路由与重复的 DeepSeek 路由会被替换、移除。
 

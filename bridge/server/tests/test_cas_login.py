@@ -44,6 +44,10 @@ def test_captcha_requirement_prevents_password_submission(monkeypatch):
 
     class Session:
         headers = {}
+        cookies = cas_login.requests.cookies.RequestsCookieJar()
+
+        def close(self):
+            pass
 
         def get(self, *args, **kwargs):
             return Response()

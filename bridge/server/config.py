@@ -95,7 +95,7 @@ class ModelRegistry:
             except TokenExpiredError:
                 if _config and _config.token_manager.mode == "credential":
                     logger.info("Token expired during model fetch, refreshing via CAS...")
-                    new_token = _config.token_manager.force_refresh()
+                    new_token = _config.token_manager.force_refresh(token)
                     if new_token:
                         self.fetch(new_token)
                     else:

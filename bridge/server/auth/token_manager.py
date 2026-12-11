@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from auth.cas_login import LoginChallengeRequired, LoginError, login_genai
+from auth.cas_login import LoginChallengeRequired, LoginCredentialsRejected, LoginError, login_genai
 from auth.session_cache import load_session, save_session
 
 logger = logging.getLogger(__name__)
@@ -21,6 +21,8 @@ class TokenManager:
         self._lock = threading.Lock()
         self._jwt: str | None = None
         self._allow_browser_login = allow_browser_login
+        self._login_error = None
+        self._retry_after = 0
 
         # JWT format: 3 dot-separated segments
         if re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token_input):
@@ -42,19 +44,32 @@ class TokenManager:
             logger.info("Token mode: credential")
 
     def _login(self) -> str:
+        if self._login_error is not None and time.monotonic() < self._retry_after:
+            raise self._login_error
         try:
-            token = login_genai(self._student_id, self._password)
-        except LoginChallengeRequired:
-            if not self._allow_browser_login:
-                raise
-            from auth.browser_login import login_in_browser
-            token = login_in_browser(self._student_id, self._password)
+            try:
+                token = login_genai(self._student_id, self._password)
+            except LoginChallengeRequired:
+                if not self._allow_browser_login:
+                    raise
+                from auth.browser_login import login_in_browser
+                token = login_in_browser(self._student_id, self._password)
+        except LoginError as error:
+            self._login_error = error
+            self._retry_after = time.monotonic() + (300 if isinstance(error, LoginCredentialsRejected) else 60)
+            raise
+        self._login_error = None
+        self._retry_after = 0
         save_session(self._student_id, token)
         return token
 
     @property
     def mode(self) -> str:
         return self._mode
+
+    @property
+    def account(self) -> str | None:
+        return self._student_id
 
     def _decode_exp(self, token: str) -> float | None:
         try:
@@ -96,10 +111,20 @@ class TokenManager:
 
             return self._jwt
 
-    def force_refresh(self) -> str | None:
+    def force_refresh(self, rejected_token: str | None = None) -> str | None:
         with self._lock:
             if self._mode == "static":
                 return None
+            if rejected_token and self._jwt and self._jwt != rejected_token and not self._is_expired(self._jwt):
+                return self._jwt
+            # A separate login window can renew the saved school session while
+            # this server is running. Prefer that new session over another CAS
+            # password submission, especially when the school requires a CAPTCHA.
+            cached = load_session(self._student_id)
+            if cached and cached != self._jwt and not self._is_expired(cached):
+                self._jwt = cached
+                logger.info("Reloaded renewed school session")
+                return self._jwt
             logger.info("Force refreshing token via CAS login...")
             self._jwt = self._login()
             logger.info("Token force-refreshed successfully")
@@ -144,9 +169,9 @@ class FileTokenManager:
         with self._lock:
             return self._load().get_token()
 
-    def force_refresh(self) -> str | None:
+    def force_refresh(self, rejected_token: str | None = None) -> str | None:
         with self._lock:
-            return self._load().force_refresh()
+            return self._load().force_refresh(rejected_token)
 
     def initial_login(self) -> None:
         self.get_token()

@@ -152,7 +152,7 @@ def stream_genai_response(chat_info, messages, model, max_tokens, config, thinki
             logger.debug("GenAI Response Status: %d", response.status_code)
 
             if response.status_code == 401:
-                new_token = config.token_manager.force_refresh()
+                new_token = config.token_manager.force_refresh(token)
                 if new_token:
                     logger.info("Token refreshed after 401, retrying request")
                     token = new_token
@@ -210,7 +210,7 @@ def stream_genai_response(chat_info, messages, model, max_tokens, config, thinki
                                     break
                                 if _is_token_expired_error(err_msg) and attempt < max_retries:
                                     logger.warning("Token expired, will refresh and retry (attempt %d)", attempt)
-                                    config.token_manager.force_refresh()
+                                    config.token_manager.force_refresh(token)
                                     quota_error_in_stream = True
                                     break
                                 yield make_error_chunk(f"Upstream error: {err_msg}", model)
@@ -225,7 +225,7 @@ def stream_genai_response(chat_info, messages, model, max_tokens, config, thinki
                                 if _is_token_expired_error(err_msg) and attempt < max_retries:
                                     logger.warning("Token expired (code=%s), will refresh and retry (attempt %d)",
                                                    genai_json.get("code"), attempt)
-                                    config.token_manager.force_refresh()
+                                    config.token_manager.force_refresh(token)
                                     quota_error_in_stream = True
                                     break
                                 yield make_error_chunk(f"Upstream error: {err_msg}", model)

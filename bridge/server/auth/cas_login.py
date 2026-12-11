@@ -2,11 +2,13 @@ import base64
 import logging
 import re
 from html.parser import HTMLParser
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import requests
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
+
+from auth.sso_cache import load_sso, save_requests_sso
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +21,10 @@ class LoginError(Exception):
 
 
 class LoginChallengeRequired(LoginError):
+    pass
+
+
+class LoginCredentialsRejected(LoginError):
     pass
 
 
@@ -74,7 +80,7 @@ class _LoginForms(HTMLParser):
 def _password_form(html: str) -> tuple[dict, str]:
     parser = _LoginForms()
     parser.feed(html)
-    for form in parser.forms:
+    for form in sorted(parser.forms, key=lambda form: form["id"] != "pwdFromId"):
         inputs = form["inputs"]
         if form["id"] == "pwdFromId" or any(item.get("type") == "password" for item in inputs):
             fields = {item["name"]: item.get("value", "") for item in inputs
@@ -85,27 +91,46 @@ def _password_form(html: str) -> tuple[dict, str]:
     raise LoginError("IDS password login form was not found")
 
 
-def login_genai(student_id: str, password: str) -> str:
-    session = requests.Session()
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                      "(KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
-    })
+def _callback_token(url):
+    parsed = urlsplit(url)
+    if parsed.scheme == "https" and parsed.hostname == "genai.shanghaitech.edu.cn":
+        return parse_qs(parsed.query).get("token", [None])[0]
+    return None
 
-    # Step 1: GET GenAI login entry
-    resp = session.get(f"{GENAI_BASE_URL}/htk/user/login", allow_redirects=False, timeout=30)
-    resp.raise_for_status()
 
-    if 300 <= resp.status_code < 400:
-        ids_login_url = urljoin(f"{GENAI_BASE_URL}/htk/user/login", resp.headers["Location"])
-    else:
-        service_url = _get_service_url(resp.text)
+def _follow_redirects(session, response):
+    for _ in range(12):
+        token = _callback_token(response.url)
+        if token:
+            return token, response
+        if not 300 <= response.status_code < 400:
+            return None, response
+        target = urljoin(response.url, response.headers.get("Location", ""))
+        parsed = urlsplit(target)
+        if parsed.scheme != "https" or parsed.hostname not in ("ids.shanghaitech.edu.cn", "genai.shanghaitech.edu.cn"):
+            raise LoginError("School login redirected outside the expected school hosts")
+        token = _callback_token(target)
+        if token:
+            return token, response
+        response = session.get(target, allow_redirects=False, timeout=30)
+    raise LoginError("School login exceeded its redirect limit")
+
+
+def _login_session(session, student_id, password):
+    response = session.get(f"{GENAI_BASE_URL}/htk/user/login", allow_redirects=False, timeout=30)
+    response.raise_for_status()
+    token, ids_resp = _follow_redirects(session, response)
+    if token:
+        logger.info("Renewed GenAI access using the saved school SSO session")
+        return token
+    if urlsplit(ids_resp.url).hostname == "genai.shanghaitech.edu.cn":
+        service_url = _get_service_url(ids_resp.text)
         if not service_url:
             raise LoginError("Failed to determine IDS service URL from GenAI login page")
-        ids_login_url = f"{IDS_BASE_URL}/authserver/login?service={service_url}"
-
-    # Step 2: GET IDS login page (follow redirects)
-    ids_resp = session.get(ids_login_url, timeout=30)
+        response = session.get(f"{IDS_BASE_URL}/authserver/login?service={service_url}", allow_redirects=False, timeout=30)
+        token, ids_resp = _follow_redirects(session, response)
+        if token:
+            return token
     ids_resp.raise_for_status()
     ids_html = ids_resp.text
 
@@ -147,34 +172,29 @@ def login_genai(student_id: str, password: str) -> str:
         headers={"Origin": IDS_BASE_URL, "Referer": ids_resp.url},
     )
 
-    # Follow redirects manually to catch ?token= in Location
-    max_redirects = 10
-    for _ in range(max_redirects):
-        if not (300 <= post_resp.status_code < 400):
-            break
-        location = post_resp.headers.get("Location", "")
-        resolved = urljoin(post_resp.url, location)
-
-        if "?token=" in resolved or "&token=" in resolved:
-            from urllib.parse import urlparse, parse_qs
-            token = parse_qs(urlparse(resolved).query).get("token", [None])[0]
-            if token:
-                logger.info("Login successful, token obtained")
-                return token
-
-        post_resp = session.get(resolved, allow_redirects=False, timeout=30)
-
-    # Check for login failure in response body
-    body = post_resp.text if post_resp.status_code == 200 else ""
-    if any(kw in body for kw in ("authError", "用户名或密码", "incorrectPassword")):
-        raise LoginError("Username or password is incorrect")
-
-    # Last chance: check final URL for token
-    if "?token=" in post_resp.url or "&token=" in post_resp.url:
-        from urllib.parse import urlparse, parse_qs
-        token = parse_qs(urlparse(post_resp.url).query).get("token", [None])[0]
-        if token:
-            logger.info("Login successful, token obtained")
-            return token
-
+    token, post_resp = _follow_redirects(session, post_resp)
+    if token:
+        logger.info("Login successful, token obtained")
+        return token
+    # IDS uses HTTP 401 for rejected passwords; its body still explains why.
+    body = post_resp.text
+    if any(kw in body for kw in ("验证码错误", "验证码不正确", "captchaError")):
+        raise LoginChallengeRequired("学校要求完成登录验证码，请完成一次网页登录。")
+    if any(kw in body for kw in ("用户名或者密码有误", "用户名或密码", "incorrectPassword", "authError")):
+        raise LoginCredentialsRejected("School rejected the saved account/password. Update the saved login; repeated attempts are paused.")
     raise LoginError("Login flow completed but failed to extract token")
+
+
+def login_genai(student_id: str, password: str) -> str:
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    })
+    load_sso(student_id, session.cookies)
+    try:
+        token = _login_session(session, student_id, password)
+        save_requests_sso(student_id, session.cookies)
+        return token
+    finally:
+        session.close()

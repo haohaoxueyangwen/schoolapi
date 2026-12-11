@@ -12,6 +12,7 @@ settings.local.json
 genai-token.txt
 genai-session.json
 genai-dialogs.json
+genai-sso.json
 genai-browser/
 .credentials.yaml
 *.log

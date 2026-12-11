@@ -646,7 +646,7 @@ def stream_genai_as_anthropic(
                 return
 
             if response.status_code == 401:
-                new_token = config.token_manager.force_refresh()
+                new_token = config.token_manager.force_refresh(token)
                 if new_token:
                     logger.info("Token refreshed after 401")
                     token = new_token
@@ -700,7 +700,7 @@ def stream_genai_as_anthropic(
                                         break
                                     if _is_token_expired_error(err_msg) and attempt < max_retries:
                                         logger.warning("Token expired in stream, will refresh and retry (attempt %d)", attempt)
-                                        config.token_manager.force_refresh()
+                                        config.token_manager.force_refresh(token)
                                         quota_error_in_stream = True  # reuse retry path
                                         break
                                     logger.warning("GenAI business error: %s", err_msg)
@@ -718,7 +718,7 @@ def stream_genai_as_anthropic(
                                     if _is_token_expired_error(err_msg) and attempt < max_retries:
                                         logger.warning("Token expired (code=%s), will refresh and retry (attempt %d)",
                                                        genai_json.get("code"), attempt)
-                                        config.token_manager.force_refresh()
+                                        config.token_manager.force_refresh(token)
                                         quota_error_in_stream = True  # reuse retry path
                                         break
                                     logger.warning("GenAI error (code=%s): %s", genai_json.get("code"), err_msg)

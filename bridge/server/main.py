@@ -26,6 +26,7 @@ parser.add_argument('--login-window', action='store_true', help='Use a graphical
 parser.add_argument('--account', help='Preselect the school account and prompt for its password only')
 parser.add_argument('--save-token-only', action='store_true', help='Enter and save login credentials, then exit')
 parser.add_argument('--check-login', action='store_true', help='Validate saved login and list available model IDs, then exit')
+parser.add_argument('--relogin', action='store_true', help='Open the school login page for manual login, save its renewed session, then exit')
 parser.add_argument('--interval', type=float, default=1.0, help='Seconds between serialized upstream requests (default: 1)')
 parser.add_argument('--no-thinking', action='store_true', help='Disable deep thinking by default (enabled for supported school models)')
 parser.add_argument('--context-window', type=int, default=524288, help='Local working budget in tokens; not a verified school hard limit (default: 524288)')
@@ -58,6 +59,20 @@ logging.basicConfig(
     datefmt='%Y-%m-%d %H:%M:%S'
 )
 logger = logging.getLogger(__name__)
+
+if args.relogin:
+    try:
+        from auth.browser_login import login_in_browser
+        from auth.session_cache import save_session
+        manager = TokenManager(token_input or token_file.read_text(encoding="utf-8-sig").strip())
+        if not manager.account:
+            parser.error("Re-login requires saved account@password credentials. Run update-login.bat first.")
+        print("Complete the school login in the opened Edge window. The renewed session will be saved automatically.", flush=True)
+        renewed = login_in_browser(account=manager.account, manual=True)
+        save_session(manager.account, renewed)
+        parser.exit(0, "School login renewed. You can retry the failed request in DSH.\n")
+    except (LoginError, OSError, ValueError) as error:
+        parser.exit(1, f"School re-login stopped: {error}\n")
 
 try:
     token_manager = (TokenManager(token_input, allow_browser_login=args.login_window) if token_input

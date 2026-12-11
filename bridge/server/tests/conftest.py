@@ -6,6 +6,7 @@ from config import ModelInfo, model_registry
 
 @pytest.fixture(autouse=True)
 def isolate_saved_dialogs(monkeypatch, tmp_path):
+    monkeypatch.setattr("auth.sso_cache.SSO_FILE", tmp_path / "sso.json")
     monkeypatch.setattr(genai_types, "TRANSLATION_DIALOG_FILE", tmp_path / "dialogs.json")
     monkeypatch.setattr(genai_types, "_CURRENT_CHAT_GROUP_ID", None)
     monkeypatch.setattr(genai_types, "_TRANSLATION_CHAT_GROUP_ID", None)

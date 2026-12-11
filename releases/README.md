@@ -1,9 +1,9 @@
 # 最新源码包
 
-当前版本：**0.1.9**。
+当前版本：**0.1.10**。
 
-- [下载 schoolapi-bridge-0.1.9.zip](schoolapi-bridge-0.1.9.zip)
-- [SHA256 校验文件](schoolapi-bridge-0.1.9.zip.sha256)
+- [下载 schoolapi-bridge-0.1.10.zip](schoolapi-bridge-0.1.10.zip)
+- [SHA256 校验文件](schoolapi-bridge-0.1.10.zip.sha256)
 - [使用文档](../bridge/README.md)
 - [GitHub Releases](https://github.com/haohaoxueyangwen/schoolapi/releases/latest)
 

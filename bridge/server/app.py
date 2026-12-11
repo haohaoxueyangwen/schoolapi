@@ -22,19 +22,19 @@ def create_app(config: Config) -> Flask:
     @app.errorhandler(TokenExpiredError)
     def handle_token_expired(e):
         return openai_error(
-            f"Upstream token expired: {e}",
+            f"School login expired. Run main.py --relogin, then retry. Details: {e}",
             error_type="authentication_error",
             code="token_expired",
-            status=401,
+            status=503,
         )
 
     @app.errorhandler(LoginError)
     def handle_login_error(e):
         return openai_error(
-            f"CAS login failed: {e}",
+            f"School login needs renewal. Run main.py --relogin, then retry. Details: {e}",
             error_type="authentication_error",
             code="login_failed",
-            status=401,
+            status=503,
         )
 
     register_routes(app)
