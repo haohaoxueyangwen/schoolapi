@@ -1,5 +1,6 @@
 """Sync the live school catalog into an existing DSH desktop profile."""
 import argparse
+from bridge_client import BridgeClient, api_root, local_store
 import io
 import json
 import os
@@ -16,11 +17,6 @@ from ruamel.yaml.error import YAMLError
 ROOT = Path(__file__).resolve().parent
 PROVIDER = "school-web"
 RETIRED_PROVIDERS = {"school-deepseek-responses"}
-
-
-def api_root(base_url):
-    value = base_url.rstrip("/")
-    return value[:-3] if value.endswith("/v1") else value
 
 
 @contextmanager
@@ -65,7 +61,7 @@ def atomic_write(path, content):
             os.unlink(temporary)
 
 
-def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_seconds=5):
+def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_seconds=5, school_only=False):
     home = Path(dsh_home).expanduser().resolve()
     profile = home / "profiles" / "desktop" / "cordis.patch.yml"
     credentials = home / ".credentials.yaml"
@@ -115,6 +111,8 @@ def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_secon
         }
         for retired in RETIRED_PROVIDERS:
             providers.pop(retired, None)
+        if school_only:
+            providers.pop("scholarflow", None)
         refs["SCHOOLAPI_LOCAL_KEY"] = api_key
         compaction = next((item for item in entries if isinstance(item, dict) and item.get("id") == "compaction-basic"), None)
         if compaction is None:
@@ -145,22 +143,39 @@ def sync_catalog(dsh_home, catalog, base_url, api_key, dry_run=False, wait_secon
             if selection.get("provider") == "school-web" and selection.get("model") in supported:
                 if selection.get("reasoningEffort") is None:
                     selection["reasoningEffort"] = "high"
+        if school_only:
+            ids = {m["id"] for m in models}
+            if "deepseek-pro" not in ids:
+                raise ValueError("School DeepSeek is missing. Existing profile preserved.")
+            if default is None:
+                default = {"id": "agent-default-model", "config": {}}
+                entries.append(default)
+            selection = default["config"]
+            if selection.get("provider") != PROVIDER or selection.get("model") not in ids:
+                selection.update(provider=PROVIDER, model="deepseek-pro", reasoningEffort="high")
+            policies[:] = [p for p in policies if not (isinstance(p, dict) and p.get("provider") == "scholarflow"
+                                                      and p.get("model") == "scholarflow-auto")]
+            for policy in policies:
+                if policy.get("provider") == PROVIDER:
+                    policy.update(summarizationProvider=PROVIDER, summarizationModel="deepseek-pro")
         content = {}
         for path, data in ((profile, entries), (credentials, store)):
             buffer = io.StringIO()
             yaml.dump(data, buffer)
             content[path] = buffer.getvalue()
-        if not dry_run:
+        changes = [path for path in (credentials, profile) if content[path].encode("utf-8") != previous[path]]
+        if not dry_run and changes:
             backup = home / "schoolapi-backups" / (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex())
             backup.mkdir(parents=True, mode=0o700)
-            for path in (profile, credentials):
+            # The credential store is rolled back from memory, never copied to backups.
+            for path in (profile,):
                 target = backup / path.name
                 descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write(previous[path])
             committed = []
             try:
-                for path in (credentials, profile):
+                for path in changes:
                     atomic_write(path, content[path])
                     committed.append(path)
             except OSError:
@@ -174,8 +189,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsh-home", help="DSH data directory; overrides DSH_HOME and settings.local.json")
     parser.add_argument("--base-url", default="http://127.0.0.1:5000")
-    parser.add_argument("--api-key", default=os.environ.get("SCHOOLAPI_LOCAL_KEY", "local-proxy"))
+    parser.add_argument("--api-key", default=None)
     parser.add_argument("--choose-home", action="store_true", help="Open a directory picker if the saved DSH home is unavailable")
+    parser.add_argument("--school-only", action="store_true", help="Use the school for default and summary, remove former ScholarFlow route")
     parser.add_argument("--dry-run", action="store_true", help="Validate the resulting configuration without writing it")
     args = parser.parse_args()
     try:
@@ -195,17 +211,27 @@ def main():
             if not chosen:
                 parser.exit(1, "DSH directory selection cancelled.\n")
             home, selected = Path(chosen), True
-        response = requests.get(api_root(args.base_url) + "/v1/models",
-                                headers={"Authorization": "Bearer " + args.api_key}, timeout=30)
-        response.raise_for_status()
-        models = sync_catalog(home, response.json()["data"], args.base_url, args.api_key, dry_run=args.dry_run)
+        with BridgeClient(args.base_url, args.api_key) as client:
+            models = sync_catalog(home, client.models(), client.root, client.key,
+                                  dry_run=args.dry_run, school_only=args.school_only)
+        if not args.dry_run:
+            state_dir = local_store().HOME
+            policies = next(x["config"]["modelPolicies"] for x in YAML().load(home / "profiles/desktop/cordis.patch.yml")
+                            if x.get("id") == "compaction-basic")
+            metrics = {p["model"]: {k: p[k] for k in ("thresholdRatio", "retainRatio", "headroomTokens", "maxTokens") if k in p}
+                       for p in policies if p.get("provider") == PROVIDER and "model" in p}
+            state_dir.mkdir(parents=True, exist_ok=True)
+            policy_path = state_dir / "policies.json"
+            encoded = json.dumps(metrics, sort_keys=True)
+            if not policy_path.exists() or policy_path.read_text(encoding="utf-8") != encoded:
+                atomic_write(policy_path, encoded)
         if selected and not args.dry_run:
             settings["dsh_home"] = str(home.resolve())
             atomic_write(settings_path, json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
         print(("Validated" if args.dry_run else "Updated") + f" {len(models)} school conversation models in DSH:")
         for model in models:
             print(model["id"] + "\t" + model["name"])
-        print("Image generation models are excluded. Other DSH providers and credentials are preserved.")
+        print("Image generation models excluded. School-only routing enabled." if args.school_only else "Other DSH providers preserved.")
     except (OSError, ValueError, KeyError, YAMLError, requests.RequestException) as error:
         parser.exit(1, f"Model sync failed: {error}\n")
 

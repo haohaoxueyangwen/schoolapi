@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 
 import pytest
 
@@ -136,3 +138,57 @@ def test_reply_is_delivered_before_cooldown_but_next_request_stays_serialized(mo
         one.join(2)
         if two.ident is not None:
             two.join(2)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_selections_have_their_own_serial_queue(monkeypatch, stream):
+    config = Config(Token(), request_interval=0)
+    app = create_app(config)
+    chat_started = threading.Event()
+    translation_started = threading.Event()
+    release_chat = threading.Event()
+    release_translation = threading.Event()
+    requests = []
+
+    def post(*args, **kwargs):
+        payload = kwargs["json"]
+        requests.append(payload)
+        if payload["chatInfo"] == "active chat":
+            chat_started.set()
+            assert release_chat.wait(5)
+        if payload["chatInfo"] == "selection A":
+            translation_started.set()
+            assert release_translation.wait(5)
+        return Reply("completed")
+
+    monkeypatch.setattr(genai.requests, "post", post)
+
+    def translate(content):
+        reply = app.test_client().post("/translation/v1/chat/completions", json={
+            "stream": stream, "messages": [{"role": "user", "content": content}],
+        }, buffered=True)
+        assert reply.status_code == 200 and "completed" in reply.get_data(as_text=True)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        active = pool.submit(app.test_client().post, "/v1/responses",
+                             json={"model": "DeepSeek-V4.1-Flash", "input": "active chat"})
+        try:
+            assert chat_started.wait(2)
+            first = pool.submit(translate, "selection A")
+            assert translation_started.wait(2)
+            second = pool.submit(translate, "selection B")
+            deadline = monotonic() + 2
+            while not config.translation_lock.snapshot()["queued"] and monotonic() < deadline:
+                release_translation.wait(0.01)
+            assert app.test_client().get("/health").json["request_queue"] == {"busy": True, "queued": 1}
+            assert [item["chatInfo"] for item in requests] == ["active chat", "selection A"]
+            release_translation.set()
+            first.result(timeout=2)
+            second.result(timeout=2)
+            assert not active.done()
+        finally:
+            release_chat.set()
+            release_translation.set()
+        assert active.result(timeout=2).status_code == 200
+    assert [item["chatInfo"] for item in requests] == ["active chat", "selection A", "selection B"]
+    assert requests[0]["chatGroupId"] != requests[1]["chatGroupId"] == requests[2]["chatGroupId"]

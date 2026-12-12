@@ -32,4 +32,5 @@ def list_models():
             "thinking_default": info.supports_thinking and config.default_thinking and not request.path.startswith('/translation/'),
             "permission": []
         })
-    return jsonify({"object": "list", "data": models})
+    return jsonify({"object": "list", "data": models, "stale": model_registry.stale,
+                    "refreshed_at": model_registry._last_fetched or None})

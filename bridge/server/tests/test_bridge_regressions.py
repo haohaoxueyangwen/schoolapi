@@ -9,7 +9,7 @@ import requests
 from app import create_app
 from auth.credentials import prompt_and_save_token
 from auth.token_manager import FileTokenManager, TokenExpiredError, TokenManager
-from config import Config
+from config import Config, ModelInfo, model_registry
 from provider import genai
 from provider.streaming import iter_genai_lines, stream_with_keepalive, UpstreamIdleTimeout
 
@@ -79,6 +79,7 @@ def test_socket_read_timeout_is_not_retried_as_a_transient_disconnect():
     ([requests.exceptions.ConnectTimeout], 2, True),
     ([requests.exceptions.ConnectTimeout, requests.exceptions.ConnectTimeout], 2, False),
     ([requests.exceptions.ReadTimeout], 1, False),
+    ([requests.exceptions.ConnectionError], 1, False),
 ])
 def test_responses_only_retries_connection_timeout_once(monkeypatch, failures, expected_attempts, completed):
     posted = []
@@ -86,7 +87,7 @@ def test_responses_only_retries_connection_timeout_once(monkeypatch, failures, e
     def post(*args, **kwargs):
         posted.append(kwargs["json"])
         if len(posted) <= len(failures):
-            raise failures[len(posted) - 1]("synthetic timeout")
+            raise failures[len(posted) - 1]("Read timed out")
         return TerminalResponse([b'data: {"choices":[{"delta":{"content":"connected"},"finish_reason":"stop"}]}'])
 
     monkeypatch.setattr(genai.requests, "post", post)
@@ -95,12 +96,62 @@ def test_responses_only_retries_connection_timeout_once(monkeypatch, failures, e
     response = create_app(config).test_client().post("/v1/responses", json={
         "model": "DeepSeek-V4.1-Flash", "input": "Synthetic message", "prompt_cache_key": "stable-session", "stream": True,
     })
+    events = [json.loads(line[6:]) for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
     assert len(posted) == expected_attempts
     assert all(body == posted[0] for body in posted)
-    events = [json.loads(line[6:]) for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
     assert events[-1]["type"] == ("response.completed" if completed else "response.failed")
     if completed:
         assert events[-1]["response"]["output"][0]["content"][0]["text"] == "connected"
+
+
+@pytest.mark.parametrize("thinking, seconds", [(True, 180), (False, 60)])
+def test_school_read_timeout_reports_phase_and_compaction_hint(monkeypatch, thinking, seconds):
+    model = ModelInfo("school-test", "School test", "xinference", 8192, None, supports_thinking=True)
+    monkeypatch.setattr(model_registry, "get_models", lambda *args, **kwargs: {model.id: model})
+    posted = []
+
+    def post(*args, **kwargs):
+        posted.append(kwargs["timeout"])
+        raise requests.exceptions.ReadTimeout("private transport detail")
+
+    monkeypatch.setattr(genai.requests, "post", post)
+    config = Config(TokenManager(token(time.time() + 3600)), request_interval=0)
+    response = create_app(config).test_client().post("/v1/responses", json={
+        "model": model.id, "input": "x" * 400001, "stream": True, "thinking": thinking,
+    })
+    events = [json.loads(line[6:]) for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
+    assert posted == [(15, seconds)]
+    assert events[-1]["type"] == "response.failed"
+    message = events[-1]["response"]["error"]["message"]
+    assert f"did not start responding for {model.id} within {seconds}s" in message
+    assert "timed out" in message and "/compact" in message and "private transport detail" not in message
+
+
+def test_stream_timeout_preserves_partial_output_without_replay(monkeypatch):
+    posted = []
+    upstream = TerminalResponse([])
+
+    def timed_out(**kwargs):
+        yield b'data: {"choices":[{"delta":{"content":"partial"}}]}'
+        raise requests.exceptions.ConnectionError("Read timed out")
+
+    def post(*args, **kwargs):
+        posted.append(kwargs["json"])
+        upstream.iter_lines = timed_out
+        return upstream
+
+    monkeypatch.setattr(genai.requests, "post", post)
+    config = Config(TokenManager(token(time.time() + 3600)), request_interval=0)
+    response = create_app(config).test_client().post("/v1/responses", json={
+        "model": "DeepSeek-V4.1-Flash", "input": "Synthetic message", "stream": True,
+    })
+    events = [json.loads(line[6:]) for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
+    assert len(posted) == 1 and upstream.closed
+    assert events[-1]["type"] == "response.failed"
+    failed = events[-1]["response"]
+    assert "stopped sending output" in failed["error"]["message"]
+    assert failed["output"][0]["content"][0]["text"] == "partial"
+    assert failed["output"][0]["status"] == "incomplete"
 
 
 def test_failed_model_releases_the_serial_queue():
@@ -147,6 +198,10 @@ def test_empty_completed_reply_recovers_or_reports_error(monkeypatch, protocol, 
     response = client.post(path, json={"model": "DeepSeek-V4.1-Flash", "stream": True,
                                       "messages": [{"role": "user", "content": "test"}]})
     data = response.get_data(as_text=True)
+    if protocol == "openai":
+        assert len(attempts) == 1
+        assert "empty response" in data and "recovered" not in data
+        return
     assert len(attempts) == (2 if recovers else 3)
     assert ("recovered" in data) == recovers
     if not recovers:
@@ -173,7 +228,11 @@ def test_login_prompt_saves_callback_token_without_echo(tmp_path, monkeypatch, c
     monkeypatch.setattr("auth.credentials.getpass.getpass", lambda prompt: "https://genai.shanghaitech.edu.cn/?token=" + value)
     path = tmp_path / "credentials" / "login.txt"
     prompt_and_save_token(path)
-    assert path.read_text().strip() == value
+    from auth.local_store import read_secret
+    import os
+    assert read_secret(path).strip() == value
+    if os.name == "nt":
+        assert value not in path.read_text()
     assert value not in capsys.readouterr().out
 
 

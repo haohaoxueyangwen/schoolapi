@@ -22,6 +22,7 @@ def make_error_chunk(message, model="unknown", completion_id=None):
     error_chunk = {
         "id": cid,
         "object": "chat.completion.chunk",
+        "error": {"code": failure_code(message), "message": message},
         "created": int(datetime.now().timestamp()),
         "model": model,
         "choices": [{
@@ -31,3 +32,20 @@ def make_error_chunk(message, model="unknown", completion_id=None):
         }]
     }
     return f"data: {json.dumps(error_chunk)}\n\ndata: [DONE]\n\n"
+
+def failure_code(message):
+    """Preserve the failure phase even after SSE headers have been sent."""
+    text = str(message).lower()
+    for phrase, code in (
+        ("reasoning_only", "reasoning_only"), ("empty response", "empty_response"),
+        ("queue", "queue_timeout"), ("connection timed out", "connect_timeout"),
+        ("before headers", "connection_interrupted"), ("did not start responding", "headers_timeout"),
+        ("did not start generating", "first_output_timeout"), ("stopped sending output", "stream_timeout"),
+        ("deadline", "deadline_exceeded"), ("authentication", "login_failed"),
+        ("quota", "quota_unavailable"), ("rate limit", "rate_limited"),
+        ("generation incomplete", "incomplete_output"), ("tool", "invalid_tool_output"),
+        ("function", "invalid_tool_output"), ("interrupted", "stream_interrupted"),
+    ):
+        if phrase in text:
+            return code
+    return "upstream_error"

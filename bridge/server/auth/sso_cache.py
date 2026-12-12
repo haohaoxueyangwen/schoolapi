@@ -1,8 +1,7 @@
 """Keep only the school's SSO cookies, separately from its model access token."""
 import json
-import os
 from pathlib import Path
-import tempfile
+from auth.local_store import read_secret, write_secret
 import time
 
 from requests.cookies import create_cookie
@@ -27,20 +26,12 @@ def save_sso(account, cookies, path=None):
     path = Path(path or SSO_FILE)
     cookies = [{key: cookie[key] for key in ("name", "value", "domain", "path", "expires", "secure") if key in cookie}
                for cookie in cookies if _school_cookie(cookie)]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".genai-sso-")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"account": account, "cookies": cookies}, handle)
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    write_secret(path, json.dumps({"account": account, "cookies": cookies}))
 
 
 def load_sso(account, jar, path=None):
     try:
-        data = json.loads(Path(path or SSO_FILE).read_text(encoding="utf-8"))
+        data = json.loads(read_secret(path or SSO_FILE))
         if data.get("account") != account:
             return
         for cookie in data.get("cookies", []):

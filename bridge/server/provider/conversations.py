@@ -20,9 +20,14 @@ def client_session_key(body, headers):
     return None
 
 
-def school_chat_group(session_key=None, previous_group=None):
+def school_chat_group(session_key=None, previous_group=None, *, checkpoint=None):
     if session_key is not None:
-        group = "CG" + hashlib.sha256(("schoolapi:session:v1\0" + session_key).encode("utf-8")).hexdigest()[:22]
+        identity = "schoolapi:session:v1\0" + session_key
+        if checkpoint is not None:
+            session_digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()
+            checkpoint_digest = hashlib.sha256(checkpoint.encode("utf-8")).hexdigest()
+            identity = f"schoolapi:compacted-session:v1\0{session_digest}\0{checkpoint_digest}"
+        group = "CG" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:22]
         if previous_group is not None and previous_group != group:
             raise ValueError("previous_response_id belongs to a different client session")
         return group

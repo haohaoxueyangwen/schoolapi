@@ -16,6 +16,6 @@ def isolate_saved_dialogs(monkeypatch, tmp_path):
 def isolate_model_discovery(monkeypatch):
     models = {
         name: ModelInfo(name, name, "xinference", 8192, None)
-        for name in ("GPT-5.5", "MiniMax-M1", "DeepSeek-V4.1-Flash")
+        for name in ("GPT-5.5", "MiniMax-M1", "DeepSeek-V4.1-Flash", "deepseek-pro")
     }
     monkeypatch.setattr(model_registry, "get_models", lambda *args, **kwargs: models)

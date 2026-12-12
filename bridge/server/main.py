@@ -10,6 +10,9 @@ from auth.token_manager import FileTokenManager, TokenExpiredError, TokenManager
 from auth.credentials import prompt_and_save_token
 from config import Config, model_registry
 from app import create_app
+from auth.local_store import local_key, migrate, read_secret
+from auth.sso_cache import SSO_FILE
+from auth.session_cache import SESSION_FILE
 
 parser = argparse.ArgumentParser(description='GenAI Flask API Server')
 parser.add_argument('--token', type=str, default=None,
@@ -27,7 +30,7 @@ parser.add_argument('--account', help='Preselect the school account and prompt f
 parser.add_argument('--save-token-only', action='store_true', help='Enter and save login credentials, then exit')
 parser.add_argument('--check-login', action='store_true', help='Validate saved login and list available model IDs, then exit')
 parser.add_argument('--relogin', action='store_true', help='Open the school login page for manual login, save its renewed session, then exit')
-parser.add_argument('--interval', type=float, default=1.0, help='Seconds between serialized upstream requests (default: 1)')
+parser.add_argument('--interval', type=float, default=1.0, help='Seconds between upstream requests in each queue (default: 1)')
 parser.add_argument('--no-thinking', action='store_true', help='Disable deep thinking by default (enabled for supported school models)')
 parser.add_argument('--context-window', type=int, default=524288, help='Local working budget in tokens; not a verified school hard limit (default: 524288)')
 parser.add_argument('--api-key', type=str, default=None,
@@ -60,11 +63,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+if not token_input:
+    # Avoid changing an operator-managed external file in place.
+    managed = [SESSION_FILE, SSO_FILE]
+    if token_file == Path.home() / ".claude" / "genai-token.txt":
+        managed.append(token_file)
+    migrate(managed)
 if args.relogin:
     try:
         from auth.browser_login import login_in_browser
         from auth.session_cache import save_session
-        manager = TokenManager(token_input or token_file.read_text(encoding="utf-8-sig").strip())
+        manager = TokenManager(token_input or read_secret(token_file).strip())
         if not manager.account:
             parser.error("Re-login requires saved account@password credentials. Run update-login.bat first.")
         print("Complete the school login in the opened Edge window. The renewed session will be saved automatically.", flush=True)
@@ -77,8 +86,9 @@ if args.relogin:
 try:
     token_manager = (TokenManager(token_input, allow_browser_login=args.login_window) if token_input
                      else FileTokenManager(token_file, allow_browser_login=args.login_window))
-    token_manager.initial_login()
-    token_manager.get_token()
+    if args.check_login:
+        token_manager.initial_login()
+        token_manager.get_token()
 except (LoginError, TokenExpiredError, ValueError) as e:
     logger.error("Failed to initialize token: %s", e)
     if args.login_window:
@@ -90,7 +100,7 @@ config = Config(
     token_manager=token_manager,
     host=args.host,
     port=args.port,
-    api_key=args.api_key or os.environ.get("API_KEY"),
+    api_key=args.api_key or os.environ.get("SCHOOLAPI_LOCAL_KEY") or local_key(),
     debug=args.debug,
     api_format=args.api_format or os.environ.get("API_FORMAT", "openai"),
     request_interval=args.interval,
@@ -115,11 +125,11 @@ if __name__ == '__main__':
     if config.api_format == "anthropic":
         api_format_name = "Anthropic (/v1/messages)"
     elif config.api_format == "openai":
-        api_format_name = "OpenAI (/v1/chat/completions)"
+        api_format_name = "OpenAI Responses + Chat Completions"
     else:
         api_format_name = "OpenAI + Anthropic"
     logger.info("Starting GenAI proxy on %s:%d", config.host, config.port)
     logger.info("API Format: %s, Auth: %s, Token mode: %s",
                 api_format_name, "enabled" if config.api_key else "disabled",
-                token_manager.mode)
+                "managed" if not token_input else "explicit")
     app.run(host=config.host, port=config.port, debug=False)

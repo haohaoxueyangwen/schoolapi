@@ -1,22 +1,16 @@
-import json
 import logging
 import time
 import uuid
-from datetime import datetime
 
 from flask import Blueprint, current_app, request, jsonify, stream_with_context, Response
 
 from errors import openai_error
 from tools.prompts import inject_tool_prompt
-from tools.parsing import extract_tool_calls
-from provider.genai import (
-    convert_messages_to_genai_format,
-    estimate_text_tokens,
-    stream_genai_response,
-    stream_genai_response_with_tools,
-)
+from provider.genai import as_sse, completion_chunks
 from provider.streaming import stream_with_keepalive
-from config import request_thinking
+from config import request_thinking, model_registry, CatalogUnavailable, LoginError, TokenExpiredError
+from tools.validation import prepare_tools, validate_calls
+from jsonschema import SchemaError
 from genai_types import new_chat_group_id
 from provider.web_payload import split_current_turn
 from provider.conversations import client_session_key, school_chat_group
@@ -36,20 +30,29 @@ def chat_completions():
     try:
         req_data = request.get_json()
 
-        if not req_data or 'messages' not in req_data:
+        if not isinstance(req_data, dict) or 'messages' not in req_data:
             return openai_error("Missing 'messages' field in request body")
 
         messages = req_data.get('messages', [])
-        model = req_data.get('model', 'gpt-3.5-turbo')
+        if not isinstance(messages, list) or not all(isinstance(item, dict) for item in messages):
+            return openai_error("Expected a message array")
+        model = req_data.get('model', 'deepseek-pro')
         stream = req_data.get('stream', False)
-        max_tokens = req_data.get('max_tokens') or req_data.get('max_completion_tokens') or 30000
+        max_tokens = req_data.get("max_tokens", req_data.get("max_completion_tokens", 30000))
+        if type(stream) is not bool or type(max_tokens) is not int or max_tokens <= 0:
+            return openai_error("Expected a boolean stream and a positive integer output limit")
         tools = req_data.get('tools', None)
         tool_choice = req_data.get('tool_choice', None)
         thinking = request_thinking(req_data, config)
         translation = request.path.startswith('/translation/')
         options = {"thinking": thinking}
         if translation:
-            if tools:
+            roles = [msg.get("role") for msg in messages]
+            if roles not in (["user"], ["system", "user"]) or not all(
+                    isinstance(msg.get("content"), str) and msg["content"].strip()
+                    and not any(k in msg for k in ("tool_calls", "tool_call_id", "function_call")) for msg in messages):
+                return openai_error("Translation accepts only one excerpt and an optional system prompt")
+            if tools or tool_choice not in (None, "none", "auto"):
                 return openai_error("Translation endpoint accepts text requests without tools")
             model = "deepseek-pro"
             options = {"thinking": False, "chat_group_id": new_chat_group_id("translation")}
@@ -61,12 +64,25 @@ def chat_completions():
             except ValueError as error:
                 return openai_error(str(error))
 
-        has_tools = bool(tools) and tool_choice != "none"
-        allowed_tool_names = {
-            tool["function"]["name"]
-            for tool in (tools or [])
-            if tool.get("type") == "function" and tool.get("function", {}).get("name")
-        }
+        if not isinstance(model, str) or model not in model_registry.get_models(config.token_manager.get_token(), _config=config):
+            return openai_error("Unknown school model. Use /v1/models.")
+        try:
+            if tools is not None and not isinstance(tools, list):
+                raise ValueError("tools must be an array")
+            definitions = []
+            for item in tools or []:
+                if item.get("type") != "function" or not isinstance(item.get("function"), dict):
+                    raise ValueError("Expected a function tool")
+                definitions.append({**item["function"], "type": "function"})
+            selected = tool_choice if tool_choice is not None else "auto"
+            if isinstance(selected, dict):
+                selected = {"type": selected.get("type"), "name": selected.get("function", {}).get("name")}
+            tools, validators, tool_choice, allowed_tool_names = prepare_tools({"tools": definitions, "tool_choice": selected})
+            if type(req_data.get("parallel_tool_calls", True)) is not bool:
+                raise ValueError("parallel_tool_calls must be boolean")
+        except (ValueError, TypeError, AttributeError, SchemaError):
+            return openai_error("Invalid function definitions or tool choice")
+        has_tools = bool(allowed_tool_names)
 
         logger.info("[%s] model=%s stream=%s tools=%s messages=%d",
                      request_id, model, stream, bool(has_tools), len(messages))
@@ -74,29 +90,20 @@ def chat_completions():
         if has_tools:
             messages = inject_tool_prompt(messages, tools, tool_choice)
 
-        chat_info = convert_messages_to_genai_format(messages)
-
-        if not chat_info:
-            return openai_error("No user message found in 'messages'")
         try:
             split_current_turn(messages)
         except ValueError as error:
             return openai_error(str(error))
 
-        def factory(current_messages):
-            return stream_genai_response_with_tools(
-                chat_info, current_messages, model, max_tokens, config, allowed_tool_names, **options
-            )
-
+        chunks = completion_chunks(
+            messages, model, max_tokens, config, allowed_tool_names,
+            check_calls=lambda batch: validate_calls(batch, req_data, allowed_tool_names, validators, tool_choice),
+            **options,
+        )
         if stream:
-            if has_tools:
-                gen = factory(messages)
-            else:
-                gen = stream_genai_response(
-                    chat_info, messages, model, max_tokens, config, **options
-                )
+            gen = as_sse(chunks)
             return Response(
-                stream_with_context(stream_with_keepalive(gen, config, ": ping\n\n")),
+                stream_with_context(stream_with_keepalive(gen, config, ": ping\n\n", translation=translation)),
                 mimetype='text/event-stream',
                 headers={
                     'Cache-Control': 'no-cache',
@@ -108,87 +115,45 @@ def chat_completions():
             )
 
         else:
-            complete_content = ""
-            complete_reasoning = ""
-            complete_calls = []
-            usage = None
-            usage_source = None
-            gen = (factory(messages) if has_tools else
-                   stream_genai_response(chat_info, messages, model, max_tokens, config, **options))
-            for line in stream_with_keepalive(gen, config, ": ping\n\n"):
-                if line.startswith('data: '):
-                    data_str = line[6:].split("\n\n", 1)[0].strip()
-                    if data_str == '[DONE]':
-                        continue
-                    try:
-                        data = json.loads(data_str)
-                        if isinstance(data.get("usage"), dict):
-                            usage = data["usage"]
-                            usage_source = data.get("schoolapi_usage")
-                        if 'choices' in data and data['choices']:
-                            if data['choices'][0].get('finish_reason') == 'error':
-                                return openai_error("Upstream request failed", error_type="api_error", status=502)
-                            delta = data['choices'][0].get('delta', {})
-                            content = delta.get('content', '')
-                            if content:
-                                complete_content += content
-                            complete_reasoning += delta.get("reasoning_content") or ""
-                            complete_calls.extend(delta.get('tool_calls', []))
-                    except json.JSONDecodeError:
-                        pass
-
-            completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
-
-            if has_tools:
-                tool_calls = [{key: value for key, value in call.items() if key != "index"}
-                              for call in complete_calls] or None
-                remaining_text = complete_content or None
-            else:
-                tool_calls, remaining_text = None, complete_content
-
-            if tool_calls:
-                message_obj = {
-                    "role": "assistant",
-                    "content": remaining_text,
-                    "tool_calls": tool_calls
-                }
-                finish_reason = "tool_calls"
-            else:
-                message_obj = {
-                    "role": "assistant",
-                    "content": complete_content
-                }
-                finish_reason = "stop"
-
-            if complete_reasoning:
-                message_obj["reasoning_content"] = complete_reasoning
-
-            response = {
-                "id": completion_id,
-                "object": "chat.completion",
-                "created": int(datetime.now().timestamp()),
-                "model": model,
-                "choices": [{
-                    "index": 0,
-                    "message": message_obj,
-                    "finish_reason": finish_reason
-                }],
-                "usage": usage or {
-                    "prompt_tokens": 0,
-                    "completion_tokens": estimate_text_tokens(complete_content),
-                    "total_tokens": estimate_text_tokens(complete_content)
-                },
-                "schoolapi_usage": usage_source,
-            }
+            parts, thoughts, calls = [], [], []
+            final = None
+            for data in stream_with_keepalive(chunks, config, None, translation=translation, objects=True):
+                if data is None:
+                    continue
+                choice = data["choices"][0]
+                if choice["finish_reason"] == "error":
+                    error = data["error"]
+                    return openai_error(error["message"], error_type="api_error", code=error["code"], status=502)
+                delta = choice["delta"]
+                if delta.get("content"):
+                    parts.append(delta["content"])
+                if delta.get("reasoning_content"):
+                    thoughts.append(delta["reasoning_content"])
+                calls.extend({k: v for k, v in call.items() if k != "index"} for call in delta.get("tool_calls", []))
+                if choice["finish_reason"]:
+                    final = data
+            if final is None:
+                return openai_error("Upstream stream ended unexpectedly", error_type="api_error",
+                                    code="stream_interrupted", status=502)
+            message = {"role": "assistant", "content": "".join(parts) or None}
+            if calls:
+                message["tool_calls"] = calls
+            if thoughts:
+                message["reasoning_content"] = "".join(thoughts)
+            response = {**final, "object": "chat.completion",
+                        "choices": [{"index": 0, "message": message,
+                                     "finish_reason": final["choices"][0]["finish_reason"]}]}
             result = jsonify(response)
             if options.get('chat_group_id'):
                 result.headers['X-SchoolAPI-Chat-Group'] = options['chat_group_id']
             return result
 
+    except (TokenExpiredError, CatalogUnavailable, LoginError):
+        raise
     except Exception as e:
-        logger.exception("[%s] Unhandled error", request_id)
+        logger.error("[%s] Unhandled error: %s", request_id, type(e).__name__)
         return openai_error(
-            str(e),
+            "Local gateway processing failed",
             error_type="server_error",
             code="internal_error",
             status=500

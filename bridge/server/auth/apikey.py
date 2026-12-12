@@ -1,3 +1,4 @@
+from secrets import compare_digest
 from flask import current_app, request
 
 from errors import openai_error
@@ -27,7 +28,7 @@ def register_auth(app):
                 status=401
             )
 
-        if token != config.api_key:
+        if not compare_digest(token.encode(), config.api_key.encode()):
             return openai_error(
                 "Incorrect API key provided",
                 error_type="invalid_request_error",

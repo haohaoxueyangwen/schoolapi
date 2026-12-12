@@ -1,5 +1,6 @@
 import base64
 import json
+from auth.local_store import read_secret
 import time
 from types import SimpleNamespace
 
@@ -108,6 +109,6 @@ def test_manual_login_waits_for_the_user_without_operating_the_login_form(monkey
     assert browser_login.login_in_browser(account="example", manual=True) == "renewed-session"
     assert context.closed
     from auth.sso_cache import SSO_FILE
-    saved = json.loads(SSO_FILE.read_text())
+    saved = json.loads(read_secret(SSO_FILE))
     assert saved["account"] == "example"
     assert saved["cookies"][0]["name"] == "CASTGC"

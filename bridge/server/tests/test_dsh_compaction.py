@@ -105,7 +105,7 @@ def test_real_dsh_compacts_long_history_and_continues(tmp_path, monkeypatch, pro
             ))
             assert index > 0
             before, after = ordinary[index - 1:index + 1]
-            assert before["chatGroupId"] == after["chatGroupId"]
+            assert before["chatGroupId"] != after["chatGroupId"]
             before_history = json.dumps(before["messages"], ensure_ascii=False)
             after_history = json.dumps(after["messages"], ensure_ascii=False)
             assert "资料批次 0" in before_history and "资料批次 0" not in after_history

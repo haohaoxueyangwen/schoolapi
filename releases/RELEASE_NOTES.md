@@ -1,9 +1,15 @@
-SchoolAPI Bridge 0.1.12
+## SchoolAPI Bridge 0.3.0
 
-整理快速开始和使用说明，并在 CI 中增加公开发布检查。检查会扫描已跟踪源码中的常见凭据格式，核对 ZIP 的成员清单、文件内容和 SHA256 校验值。
+聊天和划词翻译可以同时运行。DSH 继续使用学校的对话模型，划词使用单独的 DeepSeek Flash 会话并关闭思考。
 
-- 验收说明保留可复核的测试方法与结果。测试案例中的主目录和项目名改为合成路径。
-- 学校 HTTPS 建连超时时，桥接会自动重试一次。在读取阶段超时时，桥接会报告失败。
-- 新增 DSH Responses 压缩回归验证。压缩后请求包含摘要并沿用原学校会话，真实学校 Kimi 对话也成功接回超时轮次。
+- 改进流式解析和长文本用量统计。学校已返回用量时，网关直接使用这些数据。
+- 完整接收并校验工具调用。遇到中断或结果不明时报告失败，避免自动重复执行。
+- DSH 压缩后，网关将摘要和近期历史带入新的学校会话。模型同步保留仍然有效的选择。
+- 新增后台服务管理和本机诊断。运行 `uv run --locked python check_api.py --offline`，可分别查看聊天与划词的排队时间、首段正文时间和总耗时。
+- Windows 使用当前用户的 DPAPI 保护默认登录资料和网关主密钥。
 
-从解压目录双击 start-schoolapi.bat 即可使用。现有 DSH 提供商配置继续适用。
+### 从 0.1.x 升级
+
+等当前任务结束，关闭旧版服务窗口，把新版 ZIP 解压至独立目录。依次运行 `start-schoolapi.bat`、`check-api.bat` 和 `sync-models.bat`。本机密钥已改为按用户生成，请重新同步 DSH。其他客户端需要更新密钥，读取方法见[使用指南](https://github.com/haohaoxueyangwen/schoolapi/blob/v0.3.0/bridge/README.md#接口与客户端)。
+
+[验收记录](https://github.com/haohaoxueyangwen/schoolapi/blob/v0.3.0/bridge/VALIDATION.md) · [SHA-256 校验文件](https://github.com/haohaoxueyangwen/schoolapi/releases/download/v0.3.0/schoolapi-bridge-0.3.0.zip.sha256)

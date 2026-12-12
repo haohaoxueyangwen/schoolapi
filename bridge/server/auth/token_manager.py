@@ -1,6 +1,8 @@
 import base64
 import json
 import logging
+from hashlib import sha256
+from auth.local_store import decode
 import re
 import threading
 import time
@@ -142,22 +144,27 @@ class FileTokenManager:
     def __init__(self, path: str | Path, allow_browser_login: bool = False):
         self.path = Path(path).expanduser()
         self._lock = threading.Lock()
-        self._input = None
+        self._fingerprint = None
         self._manager = None
         self._allow_browser_login = allow_browser_login
 
     def _load(self) -> TokenManager:
         try:
-            value = self.path.read_text(encoding="utf-8-sig").strip()
-        except OSError as error:
+            # Timestamps can be identical after two fast same-length Windows writes.
+            # Compare the small encrypted file, decrypt it only on a change.
+            data = self.path.read_bytes()
+            fingerprint = sha256(data).digest()
+            if self._manager is not None and self._fingerprint == fingerprint:
+                return self._manager
+            value = decode(data.decode("utf-8-sig")).strip()
+        except (OSError, ValueError) as error:
             raise TokenExpiredError("Login file is unavailable. Run update-login.bat.") from error
-        if value != self._input:
-            try:
-                manager = TokenManager(value, allow_browser_login=self._allow_browser_login)
-            except ValueError as error:
-                raise TokenExpiredError("Login file is invalid. Run update-login.bat.") from error
-            self._manager = manager
-            self._input = value
+        try:
+            manager = TokenManager(value, allow_browser_login=self._allow_browser_login)
+        except ValueError as error:
+            raise TokenExpiredError("Login file is invalid. Run update-login.bat.") from error
+        self._manager = manager
+        self._fingerprint = fingerprint
         return self._manager
 
     @property

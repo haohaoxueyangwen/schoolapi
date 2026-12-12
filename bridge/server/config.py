@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -8,6 +9,7 @@ from auth.cas_login import LoginError
 from auth.token_manager import TokenExpiredError, TokenManager
 from provider.request_queue import SerialRequestQueue
 from provider.response_state import ResponseStore
+from provider.diagnostics import RequestLog
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +25,13 @@ class Config:
     request_interval: float = 1.0
     default_thinking: bool = True
     context_window: int = 524288
+    session_usage: dict = field(default_factory=dict, repr=False)
+    usage_guard: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    diagnostics: RequestLog = field(default_factory=RequestLog, repr=False)
     context_usage: dict = field(default_factory=dict, repr=False)
     upstream_lock: SerialRequestQueue = field(default_factory=SerialRequestQueue, repr=False)
     response_store: ResponseStore = field(default_factory=ResponseStore, repr=False)
+    translation_lock: SerialRequestQueue = field(default_factory=SerialRequestQueue, repr=False)
 
 
 GENAI_URL = "https://genai.shanghaitech.edu.cn/htk/chat/start/chat"
@@ -42,8 +48,16 @@ class ModelInfo:
     supports_thinking: bool = False
 
 
+class CatalogUnavailable(RuntimeError):
+    pass
+
+
 @dataclass
 class ModelRegistry:
+    stale: bool = False
+    _guard: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _failed_at: float = 0
+
     _models: dict[str, ModelInfo] = field(default_factory=dict)
     _last_fetched: float = 0
     _cache_ttl: float = 300  # 5 minutes
@@ -58,15 +72,18 @@ class ModelRegistry:
         }
         try:
             resp = requests.get(GENAI_MODELS_URL, headers=headers, params=params, timeout=10)
+            if resp.status_code in (401, 403):
+                raise TokenExpiredError("School catalog needs login")
             resp.raise_for_status()
             data = resp.json()
-        except Exception:
-            logger.exception("Failed to fetch model list from GenAI")
-            return
+        except (requests.RequestException, ValueError) as exc:
+            raise CatalogUnavailable("School catalog request failed") from exc
+        if not isinstance(data, dict):
+            raise CatalogUnavailable("Malformed model catalog")
 
         if not data.get("success"):
             msg = data.get("message", "Unknown error")
-            logger.warning("GenAI model list API returned failure: %s", msg)
+            logger.warning("School model catalog rejected the request")
             raise TokenExpiredError(msg)
 
         records = data.get("result", {}).get("records", [])
@@ -84,11 +101,29 @@ class ModelRegistry:
                 supports_thinking=str(rec.get("enableDeepThink", 0)) == "1",
             )
 
+        if not models:
+            raise CatalogUnavailable("No school models returned")
+        self.stale = False
+        self._failed_at = 0
         self._models = models
         self._last_fetched = time.time()
         logger.info("Fetched %d models from GenAI platform", len(models))
 
     def get_models(self, token: str, *, _config=None) -> dict[str, ModelInfo]:
+        with self._guard:
+            try:
+                if 0 < time.time() - self._failed_at < 5:
+                    raise CatalogUnavailable("School catalog temporarily unavailable")
+                return self._refresh(token, _config=_config)
+            except (CatalogUnavailable, AttributeError, KeyError, TypeError) as exc:
+                if time.time() - self._failed_at >= 5:
+                    self._failed_at = time.time()
+                self.stale = True
+                if self._models:
+                    return self._models
+                raise CatalogUnavailable("School catalog unavailable") from exc
+
+    def _refresh(self, token, *, _config=None):
         if not self._models or (time.time() - self._last_fetched > self._cache_ttl):
             try:
                 self.fetch(token)

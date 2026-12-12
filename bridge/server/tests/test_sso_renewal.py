@@ -1,4 +1,5 @@
 import json
+from auth.local_store import read_secret
 import time
 import pytest
 import requests
@@ -82,7 +83,7 @@ def test_password_login_saves_new_sso_cookies(monkeypatch):
         Response(IDS, 302, location="https://genai.shanghaitech.edu.cn/?token=fresh")])
     session.cookies.set("CASTGC", "new-grant", domain="ids.shanghaitech.edu.cn", path="/authserver", secure=True)
     assert cas_login.login_genai("example", "unused") == "fresh"
-    saved = json.loads(sso_cache.SSO_FILE.read_text())
+    saved = json.loads(read_secret(sso_cache.SSO_FILE))
     assert saved["account"] == "example"
     assert saved["cookies"][0]["path"] == "/authserver"
 

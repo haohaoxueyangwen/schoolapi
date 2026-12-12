@@ -58,6 +58,27 @@ def test_previous_response_continues_its_school_conversation_and_rejects_cross_s
     assert rejected.status_code == 400 and len(captured) == 2
 
 
+def test_compacted_dsh_chat_opens_one_fresh_school_group_and_keeps_ownership(captured):
+    client = create_app(Config(Token(), request_interval=0)).test_client()
+    def submit(content, key="local-chat", **extra):
+        return client.post("/v1/responses", json={"model": MODEL, "input": content, "prompt_cache_key": key, **extra})
+
+    older = submit("Initial history")
+    checkpoint = {"role": "user", "type": "message", "content":
+                  "This is an automatically generated checkpoint condensing an earlier span of the conversation.\n\n"
+                  "<compacted-summary>Saved context</compacted-summary>"}
+    current = {"role": "user", "type": "message", "content": "Continue"}
+    compacted = submit([checkpoint, current])
+    replay = submit([checkpoint, current, {**current, "content": "Continue again"}])
+    continued = submit("Continue", previous_response_id=compacted.json["id"])
+    other = submit("Continue", key="other-chat", previous_response_id=compacted.json["id"])
+
+    assert [result.status_code for result in (older, compacted, replay, continued, other)] == [200, 200, 200, 200, 400]
+    original_group, group, replay_group, continued_group = [post["chatGroupId"] for post in captured]
+    assert original_group != group
+    assert group == replay_group == continued_group
+
+
 def test_stateless_responses_start_separate_school_conversations(captured):
     client = create_app(Config(Token(), request_interval=0)).test_client()
     for _ in range(2):

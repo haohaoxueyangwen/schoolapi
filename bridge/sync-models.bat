@@ -1,11 +1,5 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-where uv >nul 2>nul
-if errorlevel 1 (
-    echo Install uv first: https://docs.astral.sh/uv/getting-started/installation/
-    pause
-    exit /b 1
-)
-uv run --locked sync_dsh.py --choose-home %*
-pause
+uv run --locked python sync_dsh.py --choose-home --school-only %*
+if errorlevel 1 pause

@@ -5,6 +5,7 @@
 """Run one real PowerShell task through the local schoolapi service."""
 
 import argparse
+import sys
 import json
 import re
 import tempfile
@@ -20,23 +21,51 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="Exact model ID listed by schoolapi --check-login")
     parser.add_argument("--base-url", default="http://127.0.0.1:5000")
-    parser.add_argument("--api-key", default="local-proxy", help="Local proxy key")
+    parser.add_argument("--api-key", default=None, help="Local proxy key")
+    parser.add_argument("--notes", action="store_true", help="Read two generated notes and write and verify a temporary summary")
     args = parser.parse_args()
-    base_root = args.base_url.rstrip("/")
-    if base_root.endswith("/v1"):
-        base_root = base_root[:-3]
-    response = requests.get(base_root + "/v1/models",
-                            headers={"Authorization": "Bearer " + args.api_key}, timeout=30)
-    response.raise_for_status()
-    ids = [model["id"] for model in response.json()["data"]]
+    source_template = Path(__file__).resolve().parent / "packaging/github"
+    if source_template.is_dir():
+        sys.path.insert(0, str(source_template))
+    from bridge_client import BridgeClient
+    try:
+        with BridgeClient(args.base_url, args.api_key) as client:
+            base_root = client.root
+            args.api_key = client.key
+            models = client.models()
+    except (ValueError, requests.RequestException, OSError) as error:
+        parser.error(str(error))
+    ids = [model["id"] for model in models]
     if args.model not in ids:
         parser.error("Model is unavailable. Available IDs: " + ", ".join(ids))
-    info = next(model for model in response.json()["data"] if model["id"] == args.model)
+    info = next(model for model in models if model["id"] == args.model)
     with tempfile.TemporaryDirectory(prefix="schoolapi-dsh-") as temporary:
         root = Path(temporary)
         workspace = root / "workspace"
         workspace.mkdir()
+        if args.notes:
+            import secrets
+            marker = "TRIAL-" + secrets.token_hex(4)
+            (workspace / "a.md").write_text("# Weather\nThe sensor recorded a temperature of 23 C. Study reference " + marker, encoding="utf-8")
+            (workspace / "b.md").write_text("# Water\nRainfall totalled 17 mm. The morning reading was dry.", encoding="utf-8")
         patch = Path(__file__).resolve().with_name("dsh-check.patch.yml")
+        if args.notes:
+            patch = root / "notes.patch.yml"
+            patch.write_text("""- id: session-log-deepseek
+  config:
+    enabled: false
+- id: persistent-pwsh
+  disabled: true
+- id: persistent-bash
+  disabled: true
+- id: tool-fs
+  config:
+    read: true
+    readImage: false
+    write: true
+    edit: false
+    applyPatch: false
+""", encoding="utf-8")
         route_patch = root / "responses.patch.yml"
         model = {"id": args.model, "name": info.get("name", args.model),
                  "contextWindow": info.get("context_window", 524288), "maxTokens": 4096, "input": ["text"]}
@@ -61,7 +90,11 @@ def main():
             deadline.daemon = True
             deadline.start()
             try:
-                result = harness.run("请只执行一次 PowerShell 命令 Get-Random -Minimum 100000 -Maximum 1000000，然后报告它的真实输出。")
+                prompt = ("请仅操作当前目录，使用 read 读取 a.md 和 b.md 两篇笔记，"
+                          "用 write 新建 summary.md，写一段中文总结，包含温度、降雨量、完整研究编号。"
+                          "最后使用 read 回读 summary.md，报告刚读到的完整编号和两个数值。禁止命令行。"
+                          if args.notes else "请只执行一次 PowerShell 命令 Get-Random -Minimum 100000 -Maximum 1000000，然后报告它的真实输出。")
+                result = harness.run(prompt)
             finally:
                 deadline.cancel()
         calls = []
@@ -73,8 +106,23 @@ def main():
                     calls.append(event)
                 if event.get("type") == "tool/result":
                     outcomes.append(event)
+                if event.get("type") == "turn/end" and event.get("data", {}).get("error"):
+                    reason = str(event["data"]["error"]).replace(args.api_key, "[local]")
+                    print("Turn failed:", reason[:240])
         print(result.final_response)
         print(f"Recorded tool calls: {len(calls)}, tool results: {len(outcomes)}")
+        if args.notes:
+            names = [c["data"]["name"] for c in calls]
+            print("Recorded operations:", names, "errors:", [bool(o["data"]["message"].get("isError")) for o in outcomes])
+            if not (workspace / "summary.md").is_file():
+                raise SystemExit("No summary file was created.")
+            summary = (workspace / "summary.md").read_text(encoding="utf-8")
+            if (names.count("write") != 1 or names.count("read") < 3 or names[-1] != "read"
+                    or len(calls) != len(outcomes) or any(o["data"]["message"].get("isError") for o in outcomes)
+                    or any(item not in text for text in (summary, result.final_response) for item in (marker, "23", "17"))):
+                raise SystemExit("Summary or readback did not match the original notes.")
+            print("PASS: both facts and the generated reference survived writing and readback.")
+            return
         if len(calls) != 1 or len(outcomes) != 1:
             raise SystemExit("The task did not record exactly one command and one result.")
         call = calls[0]["data"]

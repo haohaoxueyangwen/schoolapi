@@ -141,3 +141,19 @@ def test_unifies_old_routes_and_keeps_model_choice_and_custom_policy(dsh_home):
     policies = next(r["config"] for r in rows if r["id"] == "compaction-basic")["modelPolicies"]
     assert policies[0] == {"provider": "school-web", "model": "deepseek-pro", "thresholdRatio": .55}
     assert not any(p["provider"] == "school-deepseek-responses" for p in policies)
+
+
+def test_school_only_route_and_safe_backup(dsh_home):
+    profile = dsh_home / "profiles/desktop/cordis.patch.yml"
+    with profile.open("a", encoding="utf-8") as handle:
+        handle.write("- id: agent-default-model\n  config: {provider: scholarflow, model: scholarflow-auto}\n")
+    for _ in range(2):
+        sync_dsh.sync_catalog(dsh_home, CATALOG, "http://127.0.0.1:5000", "local-key", school_only=True)
+    entries = YAML().load(profile)
+    default = next(i["config"] for i in entries if i["id"] == "agent-default-model")
+    assert default["provider"] == "school-web" and default["model"] == "deepseek-pro"
+    compaction = next(i["config"] for i in entries if i["id"] == "compaction-basic")
+    assert all(p["summarizationProvider"] == "school-web" for p in compaction["modelPolicies"])
+    assert all(p["provider"] != "scholarflow" for p in compaction["modelPolicies"])
+    assert not list((dsh_home / "schoolapi-backups").rglob(".credentials.yaml"))
+    assert len(list((dsh_home / "schoolapi-backups").iterdir())) == 1

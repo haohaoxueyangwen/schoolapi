@@ -24,13 +24,16 @@ class ResponseStore:
             if now - self._records[key][0] >= self.ttl:
                 self._remove(key)
 
-    def put(self, response, history, chat_group_id=None):
+    def put(self, response, history, chat_group_id=None, *, session_group_id=None):
         record = {"response": response, "history": history}
         if chat_group_id is not None:
             record["chat_group_id"] = chat_group_id
+        if session_group_id is not None:
+            record["session_group_id"] = session_group_id
         size = len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
         if size > self.max_bytes:
             raise ValueError("Response history exceeds the local storage budget; use store:false and replay input")
+        snapshot = copy.deepcopy(record)
         with self._lock:
             self._expire()
             key = response["id"]
@@ -38,7 +41,7 @@ class ResponseStore:
                 self._remove(key)
             while self._records and (len(self._records) >= self.capacity or self._bytes + size > self.max_bytes):
                 self._remove(next(iter(self._records)))
-            self._records[key] = (time.monotonic(), size, copy.deepcopy(record))
+            self._records[key] = (time.monotonic(), size, snapshot)
             self._bytes += size
 
     def get(self, key):
@@ -46,7 +49,14 @@ class ResponseStore:
             self._expire()
             if key not in self._records:
                 raise KeyError(key)
-            return copy.deepcopy(self._records[key][2])
+            record = self._records[key][2]
+        return copy.deepcopy(record)
+
+    def snapshot(self):
+        with self._lock:
+            self._expire()
+            return {"entries": len(self._records), "bytes": self._bytes, "max_bytes": self.max_bytes,
+                    "capacity": self.capacity, "ttl_s": self.ttl}
 
     def delete(self, key):
         with self._lock:

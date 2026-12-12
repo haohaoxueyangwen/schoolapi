@@ -1,13 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-where uv >nul 2>nul
-if errorlevel 1 (
-    echo Install uv first: https://docs.astral.sh/uv/getting-started/installation/
-    pause
-    exit /b 1
+if not defined GENAI_TOKEN if not defined GENAI_TOKEN_FILE if not exist "%USERPROFILE%\.claude\genai-token.txt" (
+    call "%~dp0update-login.bat"
+    if errorlevel 1 exit /b 1
 )
-echo DSH / Responses: http://127.0.0.1:5000/v1
-echo Local API Key: local-proxy
-uv run --locked schoolapi.py --login-window --host 127.0.0.1 --port 5000 --api-format openai --api-key local-proxy %*
+uv run --locked python server\service.py ensure %*
 if errorlevel 1 pause

@@ -1,6 +1,5 @@
 import getpass
-import os
-import tempfile
+from auth.local_store import write_secret
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -40,13 +39,5 @@ def prompt_and_save_token(path: Path, graphical: bool = False, account: str | No
     manager = TokenManager(value)
     if manager.mode == "static":
         manager.get_token()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".genai-login-")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(value + "\n")
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-    print(f"Login saved to {path}. A running file-based proxy reloads it automatically.")
+    write_secret(path, value + "\n")
+    print("Login saved locally. A running file-based proxy reloads it automatically.")
